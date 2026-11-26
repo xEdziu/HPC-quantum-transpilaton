@@ -371,3 +371,16 @@ uv run python -m qmap.experiments plan --targets-from results/pilot/targets.csv 
 ```
 
 Badanie migracji z punktu 10 odłożono: dotyczyło V0, a V1 kilkukrotnie zmienia tempo wysp.
+
+**Stan:** wykonana 2026-11-25 23:49 – 2026-11-26 02:25, 160/160 przebiegów, pusty `failed_runs.log`, wszystkie
+`valid`. Przetwarzanie (okno `hpc` na AMG-NORTH):
+
+```powershell
+.\scripts\collect-results.ps1 -Cluster data\cluster.json -Path results\runs-v1
+uv run python -m qmap.experiments validate-runs --runs results\runs-v1
+uv run python -m qmap.experiments aggregate --runs results\runs-v1 --out results\v1
+uv run python -m qmap.experiments plot --runs results\runs-v1 --out results\plots-v1 --convergence results\runs-v1\rtx5080+rtx5070+rtx3060\qft_n20\rep1
+uv run python -m qmap.experiments compare
+```
+
+Opis wyników i archiwum: [wyniki-v1-dla-sprawozdania.md](wyniki-v1-dla-sprawozdania.md).
