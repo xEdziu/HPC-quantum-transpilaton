@@ -73,21 +73,13 @@ Tabela z [adr/README.md](adr/README.md) i [dziennik-decyzji.md](dziennik-decyzji
 - Między sesjami zmieniono kartę sieciową laptopa (opóźnienie MPI ok. 4× niższe w sesji 2).
 - n = 10 powtórzeń na komórkę; progi z 3 przebiegów pilotażu.
 
-## Jeszcze brakuje
+## Zrzuty z GUI
 
-- Trzy zrzuty z GUI Nsight Compute (Speed Of Light, Memory Chart, widok Source; Roofline nie ma zastosowania):
-  [profil-v0-dla-sprawozdania.md](profil-v0-dla-sprawozdania.md), ostatnia sekcja. Pozostałe widoki zastępują
-  wykresy `prof-plot`.
+Gotowe w `results/figures`: `fig_ncu_sol_rtx5080.png`, `fig_ncu_memory_rtx5080.png`, `fig_ncu_source_rtx5080.png`,
+`fig_ncu_source_kernel_rtx5080.png` (opis: [profil-v0-dla-sprawozdania.md](profil-v0-dla-sprawozdania.md), ostatnia
+sekcja). Pozostałe widoki z listy w kampanii (krok 8) zastępują wykresy `prof-plot`.
 
 ## Przygotowanie archiwum
 
-W oknie uv, w katalogu repozytorium:
-
-```powershell
-uv run python -m qmap.experiments bench-plot --bench results\bench --out results\plots
-uv run python -m qmap.experiments prof-plot
-Compress-Archive -Force -Path results\figures, results\plots, results\bench, results\aggregate.csv, results\quality.csv, results\quality-agg, results\pilot\targets.csv, results\prof\stats_*.csv, results\runs\rtx5080\qft_n12\rep1 -DestinationPath sprawozdanie_iter1.zip
-```
-
-Przykładowy przebieg (`rtx5080/qft_n12/rep1`) daje wzór `summary.json` i logu `run_r0.csv`. Wykresy profilu są w
-`results\plots\prof_*.png`, a trzy zrzuty z GUI Nsight Compute trafiają do `results\figures`.
+Jedno archiwum z materiałem iteracji I i II: [pakiet-dla-sprawozdania.md](pakiet-dla-sprawozdania.md). Przykładowy
+przebieg (`rtx5080/qft_n12/rep1`) daje wzór `summary.json` i logu `run_r0.csv`.

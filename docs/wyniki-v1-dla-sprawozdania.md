@@ -20,7 +20,8 @@ kodzie i szybki pomiar: [wyniki.md](wyniki.md), sekcja „Iteracja II – V1”.
    połowie przebiegów (mediana cenzurowana, „> 120 s”), w V1 ma medianę kilku sekund.
 3. Zysk jest tym mniejszy, im dłuższy obwód. Dla krótkich obwodów QAOA dominowała praca CPU, więc zysk jest
    największy. Dla qft_n20 (380 CX) większą część generacji zajmuje już kernel GPU. To zgodne z prawem Amdahla i
-   wskazuje wąskie gardło V1: **kernel oceny na GPU**.
+   wskazuje wąskie gardło V1: **kernel oceny na GPU**. Profil `nsys` V1 to potwierdza: na RTX 5080 kernel zajmuje
+   **58 %** czasu generacji (w V0: 7 %), a operatory CPU 35 % (w V0: 92 %).
 4. Szybszy kod nie zmienia jakości rozwiązań. Najlepsze liczby SWAP są takie same jak w V0, a najtrudniejszy próg
    qft_n20 (ε = 2 %) nadal jest prawie nieosiągalny. To ograniczenie algorytmu (przedwczesna zbieżność, naiwny router), a nie
    wydajności.
@@ -265,6 +266,80 @@ Najlepszy wynik każdej wyspy w funkcji czasu dla jednego przebiegu na 3 hostach
 tym samym wykresem dla V0 widać, że krzywe są „ściśnięte” w czasie. Kształt (szybki spadek, potem plateau) jest
 taki sam, bo algorytm się nie zmienił.
 
+### Profil `nsys` V1 – podział czasu generacji (sekcja 4.3 i tabela V→V+1)
+
+Ten sam pomiar co dla V0 ([profil-v0-dla-sprawozdania.md](profil-v0-dla-sprawozdania.md)): qft_n12, populacja
+262 144, 50 generacji na każdej karcie osobno oraz 20 s na 3 hostach (populacje jak w kampanii). Raporty są w
+`results/prof-v1`, wykresy w `results/plots-v1`:
+
+| Plik | Zawartość | Odpowiednik V0 |
+|---|---|---|
+| `plots-v1/prof_breakdown.png` + `.csv` | średni czas generacji podzielony na fazy (NVTX) | `plots/prof_breakdown.png` |
+| `plots-v1/prof_timeline.png` | oś czasu kilku generacji na RTX 5080 | `plots/prof_timeline.png` |
+| `plots-v1/prof_3hosts.png` | przebieg na 3 hostach | `plots/prof_3hosts.png` |
+| `prof-v1/stats_*.csv` | zestawienia `nsys stats` (kernele, API CUDA, zakresy NVTX) | `prof/stats_*.csv` |
+
+Profilu Nsight Compute dla V1 nie robiliśmy: kod kernela się nie zmienił, więc `prof_ncu.png` i zrzuty z
+`results/figures` (V0) opisują także kernel V1.
+
+**Tabela 4 – średni czas generacji [ms], pojedyncza karta, qft_n12, populacja 262 144**
+
+| Węzeł | Wersja | Generacja | Operatory GA (CPU) | Kernel oceny (GPU) | Kopie H2D + D2H | Udział operatorów |
+|---|---|---:|---:|---:|---:|---:|
+| RTX 5080 (AMG-NORTH) | V0 | 48,3 | 44,2 | 3,5 | 0,6 | 92 % |
+| RTX 5080 (AMG-NORTH) | V1 | **9,2** | 3,2 | **5,3** | 0,7 | **35 %** |
+| RTX 3060 (PS04) | V0 | 94,7 | 83,3 | 10,3 | 1,1 | 88 % |
+| RTX 3060 (PS04) | V1 | 24,0 | 12,8 | 9,9 | 1,4 | 53 % |
+| RTX 5070 Laptop | V0 | 58,0 | 49,2 | 7,5 | 1,3 | 85 % |
+| RTX 5070 Laptop | V1 | 29,6* | 6,0 | 22,8* | 0,8 | 20 %* |
+
+\* Średnia zafałszowana rozgrzewaniem karty laptopa (opis niżej). W stanie ustalonym kernel trwa 5,3 ms, generacja
+ok. 12 ms, a udział operatorów ok. 50 %.
+
+**Tabela 5 – przebieg 20 s na 3 hostach (qft_n12, populacje z kampanii)**
+
+| Rank | Karta (populacja) | Generacje V0 → V1 | Generacja [ms] V0 → V1 | Udział operatorów V0 → V1 |
+|---|---|---:|---:|---:|
+| 0 | RTX 5080 (262 144) | 454 → 2624 (5,8×) | 44,1 → 7,6 | 90 % → 39 % |
+| 1 | RTX 3060 (131 072) | 371 → 1721 (4,6×) | 54,0 → 11,6 | 72 % → 53 % |
+| 2 | RTX 5070 Laptop (65 536) | 1402 → 6043 (4,3×) | 14,3 → 3,3 | 81 % → 43 % |
+
+Jak czytać:
+
+- **Na RTX 5080 wąskim gardłem jest teraz kernel.** Generacja skróciła się 5,3× (48,3 → 9,2 ms). Operatory
+  spadły z 44,2 do 3,2 ms i zajmują 35 % generacji, kernel 58 %, kopie 7 %. Hipoteza z kampanii TTT (zysk maleje,
+  bo dominuje niezmieniony kernel) jest potwierdzona pomiarem.
+- **Na PS04 (RTX 3060) operatory nadal zajmują ponad połowę generacji** (12,8 z 24,0 ms). Procesor PS04 jest
+  słabszy niż w AMG-NORTH, więc po zrównolegleniu operatory trwają tam 4× dłużej (12,8 vs 3,2 ms). Różne węzły
+  klastra mają więc po V1 różne wąskie gardła: AMG-NORTH i laptop – GPU, PS04 – nadal CPU. To ten sam efekt, który
+  w kampanii zmniejszył udział słabszych węzłów w przepustowości klastra (47 % → 61 % dla RTX 5080).
+- **Laptop: rozgrzewanie karty.** Pierwsze 15 wywołań kernela na RTX 5070 Laptop trwa ok. 62 ms, następne 5,3 ms
+  (tak samo jak w V0). Karta zaczyna w stanie niskiego poboru mocy i potrzebuje ok. 1 s, żeby podnieść zegary. W V0
+  ta sekunda obejmowała 2 generacje, w V1 (krótsze generacje) – 15 z 51, stąd zawyżona średnia. W przebiegach
+  kampanii (120 s) i w przebiegu 3-hostowym (20 s) to pomijalne. Tabela 5 pokazuje laptop w stanie ustalonym:
+  kernel 50 %, operatory 43 %.
+- **Kernel na RTX 5080 jest w V1 wolniejszy, choć kod się nie zmienił:** mediana 2,9 ms (V0, rozrzut 2,8–3,2 ms
+  w stanie ustalonym) wobec 4,9 ms (V1, rozrzut 3,2–6,2 ms). Populacje są porównywalne (średnie przystosowanie w
+  50. generacji 283,5 w obu wersjach), a na RTX 3060 i laptopie czas kernela się nie zmienił. Przyczyny nie
+  ustaliliśmy. Hipoteza: inny przebieg zegara GPU, gdy karta jest zajęta przez 58 % czasu zamiast 7 %. Profil nie
+  zawiera logu `nvidia-smi`, więc sprawdzimy to w pomiarze V2. W tekście warto to uczciwie zaznaczyć jako obserwację.
+- **Ile może dać V2 (Amdahl, RTX 5080, qft_n12):** nawet gdyby kernel trwał 0 ms, generacja skróciłaby się z 9,2
+  do ok. 3,9 ms, czyli co najwyżej 2,4×. Kernel 2× szybszy daje ok. 1,4×. Dla dłuższych obwodów (qft_n20) udział
+  kernela jest większy, więc zysk z V2 też. Po V2 kolejnymi kandydatami są operatory (3,2 ms) i kopie (0,7 ms),
+  czyli populacja w całości na GPU.
+
+**Proponowany podpis (`prof_breakdown.png` V1, najlepiej obok wykresu V0):** „Podział czasu generacji na fazy
+(Nsight Systems, zakresy NVTX, qft_n12, populacja 262 144), wersja V1. Po zrównolegleniu operatorów GA na CPU
+dominującą częścią generacji na RTX 5080 jest kernel oceny na GPU (58 %); na RTX 3060 (słabszy procesor PS04)
+operatory nadal zajmują ponad połowę czasu.”
+
+**Proponowany podpis (`prof_timeline.png` V1):** „Oś czasu kilku generacji wersji V1 na RTX 5080. W porównaniu z V0
+przerwy między wywołaniami kernela (praca CPU) skróciły się z ok. 44 ms do ok. 3 ms; GPU pracuje przez większą
+część generacji.”
+
+**Proponowany podpis (`prof_3hosts.png` V1):** „Przebieg 20 s na trzech komputerach, wersja V1. W tym samym czasie
+wyspy wykonują 4,3–5,8× więcej generacji niż w V0.”
+
 ### Jakość względem SABRE (sekcja 4.3, jedno zdanie)
 
 | Instancja | GA V0 | GA V1 | SABRE min | GA V1 / SABRE |
@@ -293,15 +368,17 @@ wynika z routera (ADR 0007) i jest celem przyszłej iteracji algorytmicznej (rou
 > pozostała bez zmian, a najtrudniejszy próg dla qft_n20 nadal jest prawie nieosiągalny, co wskazuje na
 > algorytmiczne, a nie wydajnościowe ograniczenie. **Wniosek:** w wersji V1 ocena na GPU staje się dominującą
 > częścią generacji. Następna iteracja wydajnościowa dotyczy kernela, przede wszystkim zapisów pamięci lokalnej
-> `l2p`/`p2l`, które według profilu Nsight Compute V0 generują 89 % ruchu L2. Wymaga to potwierdzenia profilem
-> `nsys` wersji V1.
+> `l2p`/`p2l`, które według profilu Nsight Compute V0 generują 89 % ruchu L2. Profil Nsight Systems wersji V1 to
+> potwierdza: na RTX 5080 kernel zajmuje 58 % czasu generacji (w V0 7 %), a operatory CPU 35 % (w V0 92 %). Na
+> słabszym procesorze węzła z RTX 3060 operatory nadal zajmują ponad połowę generacji, więc po V1 węzły klastra
+> mają różne wąskie gardła.
 
 Do rejestru ADR / tabeli V→V+1 (sekcja 6):
 
 | Wersja | Ograniczenie | Decyzja | Dowód |
 |---|---|---|---|
 | V0 → V1 | operatory GA na CPU: 85–92 % czasu generacji | zrównoleglenie operatorów (OpenMP, RNG na potomka) | `prof_breakdown.png` (V0); tabela 1 i `compare_v0_v1_eps0.05.png` (V1) |
-| V1 → V2 | (hipoteza) kernel oceny na GPU: zapisy pamięci lokalnej, ograniczenie L2 | usunąć zapisy `l2p`/`p2l` do pamięci lokalnej, potem pamięć `__constant__`/współdzielona dla tablic | `prof_ncu.png` (V0); profil `nsys` V1 – do wykonania |
+| V1 → V2 | kernel oceny na GPU: 58 % czasu generacji RTX 5080; zapisy pamięci lokalnej, ograniczenie L2 | usunąć zapisy `l2p`/`p2l` do pamięci lokalnej, potem pamięć `__constant__`/współdzielona dla tablic | `plots-v1/prof_breakdown.png` (V1), `prof_ncu.png` (V0) |
 
 ## Zagrożenia trafności (sekcja 4 lub 2.6)
 
@@ -314,25 +391,15 @@ Do rejestru ADR / tabeli V→V+1 (sekcja 6):
 - **Różne sesje.** V0 policzono w dwóch sesjach 22–24.11 (z wymianą karty sieciowej laptopa i różną wydajnością
   laptopa między sesjami), V1 w jednej sesji w nocy 25/26.11. Stan laptopa (zasilanie, inne procesy) mógł się różnić.
   Wiersz `rtx5080`, który nie zależy od laptopa ani sieci, daje ten sam obraz co reszta tabeli.
-- **Brak logu `nvidia-smi` z kampanii V1.** Zegarów i dławienia GPU w czasie kampanii nie rejestrowano.
+- **Brak logu `nvidia-smi` z kampanii V1.** Zegarów i dławienia GPU w czasie kampanii nie rejestrowano. Ma to
+  znaczenie, bo w profilu V1 kernel na RTX 5080 trwał dłużej niż w V0 (4,9 vs 2,9 ms) bez zmiany kodu.
+- **Profil to jeden przebieg jednej instancji** (qft_n12). Udziały faz dla innych instancji wynikają z tabeli 1
+  (Amdahl), a nie z osobnego profilu.
 - **Progi z pilotażu V0.** Te same progi w obu wersjach umożliwiają bezpośrednie porównanie. Najostrzejszy próg
   qft_n20 jest jednak dla obu wersji prawie nieosiągalny, więc ta komórka nie mówi nic o różnicy między wersjami.
 - **Przepustowość z logów ranków zdalnych**, skopiowanych na AMG-NORTH skryptem `collect-results.ps1`. Bez nich
   przepustowość i efektywność konfiguracji wielohostowych byłyby nieokreślone.
 
-## Jeszcze brakuje
-
-- **Profil `nsys` wersji V1** (dowód, że kernel jest nowym wąskim gardłem; wykres `prof_breakdown` V1 obok V0).
-  Komendy podamy osobno. Do tego czasu akapit z wnioskiem formułuje to jako hipotezę.
-
 ## Przygotowanie archiwum
 
-W oknie uv, w katalogu repozytorium (po komendach z sekcji „Tabele i wykresy”):
-
-```powershell
-Compress-Archive -Force -Path results\v1, results\plots-v1, results\plots\compare_v0_v1*, results\runs-v1\rtx5080+rtx5070+rtx3060\qft_n12\rep1, docs\wyniki-v1-dla-sprawozdania.md -DestinationPath sprawozdanie_iter2_v1.zip
-```
-
-Archiwum uzupełnia `sprawozdanie_iter1.zip` (V0) i nie powtarza jego zawartości. Przykładowy przebieg
-3-hostowy (`qft_n12/rep1`) zawiera `summary.json` (z polem `threads`), logi `run_r0/1/2.csv` wszystkich ranków i
-`validate.json`.
+Jedno archiwum z całym materiałem iteracji I (V0) i II (V1): [pakiet-dla-sprawozdania.md](pakiet-dla-sprawozdania.md).

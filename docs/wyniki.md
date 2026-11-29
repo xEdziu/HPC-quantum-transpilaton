@@ -513,7 +513,7 @@ Na wszystkich kartach `best = 165`. V1 z jednym wątkiem jest szybsze od V0 (2,1
 SplitMix64 jest tańszy od `std::mt19937_64`.
 
 Na RTX 5080 generacja trwa teraz ok. 7 ms, z czego ok. 4 ms to ocena na GPU, więc GPU stało się główną częścią
-generacji. Profil `nsys` V1 jeszcze nie wykonany.
+generacji. Profil `nsys` V1 (2026-11-29): na RTX 5080 kernel zajmuje 58 % czasu generacji (V0: 7 %), operatory 35 % (V0: 92 %); na PS04 operatory nadal 53 %. Opis: [wyniki-v1-dla-sprawozdania.md](wyniki-v1-dla-sprawozdania.md), tabele 4 i 5.
 
 ### Kampania TTT V1 (noc 2026-11-25/26)
 
