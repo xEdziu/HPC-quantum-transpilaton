@@ -513,7 +513,22 @@ Na wszystkich kartach `best = 165`. V1 z jednym wątkiem jest szybsze od V0 (2,1
 SplitMix64 jest tańszy od `std::mt19937_64`.
 
 Na RTX 5080 generacja trwa teraz ok. 7 ms, z czego ok. 4 ms to ocena na GPU, więc GPU stało się główną częścią
-generacji. Pełny pomiar (kampania TTT V1, profil `nsys` V1) jest w toku.
+generacji. Profil `nsys` V1 (2026-11-29): na RTX 5080 kernel zajmuje 58 % czasu generacji (V0: 7 %), operatory 35 % (V0: 92 %); na PS04 operatory nadal 53 %. Opis: [wyniki-v1-dla-sprawozdania.md](wyniki-v1-dla-sprawozdania.md), tabele 4 i 5.
+
+### Kampania TTT V1 (noc 2026-11-25/26)
+
+Protokół identyczny z kampanią V0 (4 konfiguracje × 4 instancje × 10 powtórzeń, 120 s, te same progi i populacje),
+jedna sesja; 160/160 przebiegów `valid`. Wyniki: `results/v1/aggregate.csv`, porównanie
+`results/plots/compare_v0_v1.csv` i `compare_v0_v1_eps*.png`. Pełny opis, tabele, podpisy i zagrożenia trafności:
+[wyniki-v1-dla-sprawozdania.md](wyniki-v1-dla-sprawozdania.md).
+
+- Przepustowość RTX 5080: 4,0× (qft_n20), 7,5× (qft_n12), 9,2× (qaoa_n24), 10,7× (qaoa_n16) względem V0; klaster
+  3-hostowy 3,3–8,3×. Zysk maleje z długością obwodu (Amdahl: rośnie udział niezmienionego kernela).
+- Mediana TTT typowo 5–20× krótsza; większość komórek cenzurowanych w V0 ma w V1 medianę kilku sekund.
+- Udział RTX 5080 w przepustowości klastra 3-hostowego: 47 % (V0) → 61 % (V1); słabsze CPU zdalnych hostów zyskują
+  mniej.
+- Jakość (najlepszy SWAP) bez zmian: 150 / 666 / 27 / 50 (qft_n12 / qft_n20 / qaoa_n16 / qaoa_n24); qft_n20 przy
+  ε 0,02 nadal 0–1/10.
 
 
 **Żaden z poniższych punktów nie jest zaimplementowany w v1.** To lista pomysłów do sprawdzenia po profilowaniu,
