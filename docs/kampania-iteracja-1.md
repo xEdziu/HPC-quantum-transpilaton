@@ -360,6 +360,14 @@ Skrypt można wznowić: przebiegi z `summary.json` są pomijane. Nieudane przebi
 `results\runs-migration\<wariant>\failed_runs.log`. Po zakończeniu uruchom `validate-runs` dla każdego katalogu
 wariantu. Porównanie TTT z wariantem bazowym (ECDF, mediana, częstość sukcesu) dodamy do `qmap.experiments`.
 
+**Stan (2026-11-29):** badanie na V0 nie zostało wykonane. Uruchamiamy je na V1 (bez zmian w kodzie) skryptem
+`night_migration_v1.ps1`: te same warianty, przeplot i ziarna, katalogi `results\runs-v1-migration\<wariant>`, a
+wariantem bazowym (`adaptiveB`/`all`) jest konfiguracja 3-hostowa z kampanii V1 (`results\runs-v1`, inna sesja).
+V1 osiąga progi w kilka sekund, więc noc trwa krócej (szacunek 1,5–2,5 h; najdłużej qft_n20, które zwykle
+wyczerpuje limit 120 s). Porównanie robi istniejąca podkomenda `compare`, osobno dla każdego wariantu, np.
+`compare --old results\runs-v1 --new results\runs-v1-migration\fixed100-all --labels adaptiveB-all fixed100-all
+--out results\plots-migration`.
+
 ## 11. Kampania TTT dla V1 (noc 2026-11-25/26)
 
 Ta sama kampania co w punkcie 3 (4 konfiguracje × 4 instancje × 10 powtórzeń, 120 s, progi z pilotażu V0,
