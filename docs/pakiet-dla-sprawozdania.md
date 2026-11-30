@@ -14,6 +14,7 @@ zrzuty.
 | 4 | [wyniki-migracja-v1.md](wyniki-migracja-v1.md) | badanie migracji na V1 (sekcja 5) |
 | 5 | [wyniki-v2-dla-sprawozdania.md](wyniki-v2-dla-sprawozdania.md) | V2: profil ncu/nsys, kampania TTT, porównanie z V1, uzasadnienie końca optymalizacji (sekcje 4–6) |
 | 6 | [wyniki.md](wyniki.md) | dziennik iteracji z liczbami (V0, V1, V2) |
+| 7 | [uzycie-ai.md](uzycie-ai.md) | ujawnienie użycia narzędzi AI (wymagane zasadami przedmiotu); szkic do uzupełnienia i podpisania |
 | – | [protokol-eksperymentow.md](protokol-eksperymentow.md), [walidacja.md](walidacja.md), [profilowanie.md](profilowanie.md), [determinizm-qiskit.md](determinizm-qiskit.md), `adr/` | metodyka, decyzje projektowe |
 
 ## Zawartość archiwum
