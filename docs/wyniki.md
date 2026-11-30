@@ -579,3 +579,10 @@ typem tablicy). Poprawność: ctest 4/4 (GPU = CPU dla 10 000 losowych permutacj
 Kernel jest 10,8× szybszy niż w V1 (6,4× względem V0). Najlepszy wynik i średnie przystosowanie w 50. generacji są
 identyczne jak w V1 (165 i 283,50), bo zmienił się tylko sposób liczenia oceny, nie jej wartość. Po V2 największą
 częścią generacji znów są operatory GA na CPU (ok. 2,1 z 3,1 ms), potem kopia populacji H2D (0,4 ms).
+
+**Kampania TTT V2 (2026-11-30, 160/160 przebiegów poprawnych):** przepustowość względem V1 1,13× (qaoa_n16) –
+2,75× (qft_n20), łącznie względem V0 8,4–12,4×. Mediana TTT spadła w 34 z 44 porównywalnych komórek (mediana
+stosunku 1,41×); próg qft_n20 ε = 2 % osiągnięty 7/40 razy (V1: 1/40). Profil `ncu`: L2 91,8 % → 0,7 %, SM 14,6 % →
+90,2 %, brak dostępów do pamięci lokalnej, IPC 0,31 → 1,48. Profil `nsys`: kernel 13–28 % generacji, operatory GA
+na CPU 64–78 %. Jakość względem SABRE bez zmian. Optymalizację wydajnościową kończymy na V2. Szczegóły i
+uzasadnienie: [wyniki-v2-dla-sprawozdania.md](wyniki-v2-dla-sprawozdania.md).
