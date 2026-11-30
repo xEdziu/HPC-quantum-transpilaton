@@ -515,6 +515,10 @@ SplitMix64 jest tańszy od `std::mt19937_64`.
 Na RTX 5080 generacja trwa teraz ok. 7 ms, z czego ok. 4 ms to ocena na GPU, więc GPU stało się główną częścią
 generacji. Profil `nsys` V1 (2026-11-29): na RTX 5080 kernel zajmuje 58 % czasu generacji (V0: 7 %), operatory 35 % (V0: 92 %); na PS04 operatory nadal 53 %. Opis: [wyniki-v1-dla-sprawozdania.md](wyniki-v1-dla-sprawozdania.md), tabele 4 i 5.
 
+### Badanie migracji V1 (noc 2026-11-29/30)
+
+Konfiguracja 3-hostowa, warianty `fixed:100`/`all`, `adaptiveA`/`all`, `adaptiveB`/`ring` wobec `adaptiveB`/`all`; 120/120 `valid`. Żaden wariant nie jest lepszy od bazowego; jedyna wyraźna różnica: qaoa_n24 przy ε 5 % – 8/10 (bazowy) vs 2/10 (`adaptiveA`, p ≈ 0,02). Opis: [wyniki-migracja-v1.md](wyniki-migracja-v1.md).
+
 ### Kampania TTT V1 (noc 2026-11-25/26)
 
 Protokół identyczny z kampanią V0 (4 konfiguracje × 4 instancje × 10 powtórzeń, 120 s, te same progi i populacje),

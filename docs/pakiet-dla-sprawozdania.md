@@ -11,7 +11,8 @@ zrzuty.
 | 1 | [sprawozdanie-iteracja-1.md](sprawozdanie-iteracja-1.md) | mapa sekcji sprawozdania → pliki (iteracja I, V0) |
 | 2 | [profil-v0-dla-sprawozdania.md](profil-v0-dla-sprawozdania.md) | profil V0, zrzuty Nsight, diagnoza prowadząca do V1 |
 | 3 | [wyniki-v1-dla-sprawozdania.md](wyniki-v1-dla-sprawozdania.md) | V1: kampania TTT, porównanie z V0, profil V1, wnioski |
-| 4 | [wyniki.md](wyniki.md) | dziennik iteracji z liczbami (V0, V1) |
+| 4 | [wyniki-migracja-v1.md](wyniki-migracja-v1.md) | badanie migracji na V1 (sekcja 5) |
+| 5 | [wyniki.md](wyniki.md) | dziennik iteracji z liczbami (V0, V1) |
 | – | [protokol-eksperymentow.md](protokol-eksperymentow.md), [walidacja.md](walidacja.md), [profilowanie.md](profilowanie.md), [determinizm-qiskit.md](determinizm-qiskit.md), `adr/` | metodyka, decyzje projektowe |
 
 ## Zawartość archiwum
@@ -27,6 +28,7 @@ zrzuty.
 | `results/v1/` | V1 | `aggregate.csv`, `quality.csv` |
 | `results/plots-v1/` | V1 | ECDF TTT, zbieżność, profil |
 | `results/prof-v1/` | V1 | zestawienia `nsys stats` (CSV), logi przebiegów profilowanych |
+| `results/plots-migration/` | V1 | porównanie wariantów migracji (CSV, wykresy) |
 | `results/runs/rtx5080/qft_n12/rep1/` | V0 | przykładowy przebieg na 1 karcie |
 | `results/runs-v1/rtx5080+rtx5070+rtx3060/qft_n12/rep1/` | V1 | przykładowy przebieg na 3 hostach |
 
@@ -35,7 +37,7 @@ zrzuty.
 W oknie uv, w katalogu repozytorium na AMG-NORTH:
 
 ```powershell
-tar -a -cf pakiet_sprawozdanie.zip --exclude "*.nsys-rep" --exclude "*.ncu-rep" --exclude "*.sqlite" docs results\figures results\aggregate.csv results\quality.csv results\quality-agg results\pilot\targets.csv results\plots results\bench results\prof results\v1 results\plots-v1 results\prof-v1 results\runs\rtx5080\qft_n12\rep1 "results\runs-v1\rtx5080+rtx5070+rtx3060\qft_n12\rep1"
+tar -a -cf pakiet_sprawozdanie.zip --exclude "*.nsys-rep" --exclude "*.ncu-rep" --exclude "*.sqlite" docs results\figures results\aggregate.csv results\quality.csv results\quality-agg results\pilot\targets.csv results\plots results\bench results\prof results\v1 results\plots-v1 results\prof-v1 results\plots-migration results\runs\rtx5080\qft_n12\rep1 "results\runs-v1\rtx5080+rtx5070+rtx3060\qft_n12\rep1"
 ```
 
 `tar` (wbudowany w Windows) zachowuje ścieżki katalogów. `Compress-Archive` spłaszcza strukturę, więc pliki o tych

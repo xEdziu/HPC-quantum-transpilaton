@@ -368,6 +368,9 @@ wyczerpuje limit 120 s). Porównanie robi istniejąca podkomenda `compare`, osob
 `compare --old results\runs-v1 --new results\runs-v1-migration\fixed100-all --labels adaptiveB-all fixed100-all
 --out results\plots-migration`.
 
+**Wykonane** w nocy 2026-11-29/30: 120/120 `valid`, pusty `failed_runs.log`. Wyniki:
+[wyniki-migracja-v1.md](wyniki-migracja-v1.md).
+
 ## 11. Kampania TTT dla V1 (noc 2026-11-25/26)
 
 Ta sama kampania co w punkcie 3 (4 konfiguracje × 4 instancje × 10 powtórzeń, 120 s, progi z pilotażu V0,
