@@ -117,13 +117,27 @@ static void test_pop_too_large_throws() {
     CHECK(threw);
 }
 
+// The pair list lives in shared memory (V2): a list beyond the 48 KiB limit must be rejected up front.
+static void test_too_long_circuit_throws() {
+    const Device dev = load_device(data_path("devices/falcon27.json"));
+    const std::vector<uint8_t> pairs(2 * 30000, 0);
+    bool threw = false;
+    try {
+        GpuFitness gpu(dev, pairs, 2, 16);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 int main() {
     const struct {
         const char* name;
         void (*fn)();
     } cases[] = {{"gpu_vs_cpu_instances", test_instances},
                  {"odd_pop_sizes", test_odd_sizes},
-                 {"pop_too_large_throws", test_pop_too_large_throws}};
+                 {"pop_too_large_throws", test_pop_too_large_throws},
+                 {"too_long_circuit_throws", test_too_long_circuit_throws}};
     for (const auto& c : cases) {
         const int before = g_failures;
         try {

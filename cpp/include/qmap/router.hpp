@@ -1,6 +1,6 @@
 #pragma once
-// The single routing algorithm, shared by the host (emission, tests) and, later, the CUDA
-// fitness kernel. No std containers, exceptions or heap allocation in here.
+// The single routing algorithm, shared by the host (emission, tests) and the CUDA fitness kernel.
+// No std containers, exceptions or heap allocation in here.
 #include <cstdint>
 
 #if defined(__CUDACC__)
@@ -22,9 +22,10 @@ constexpr uint8_t kEmpty = 0xFF;  // p2l entry of a physical qubit holding no lo
 //   dist      n_phys*n_phys hop distances; next_hop n_phys*n_phys first step on a shortest path
 //   on_swap   called as on_swap(gate_index, p_from, p_to) for each inserted SWAP
 //
-// Returns the number of inserted SWAPs.
-template <class OnSwap>
-QMAP_HD int route(const uint8_t* pairs, int n_pairs, uint8_t* l2p, uint8_t* p2l, const uint8_t* dist,
+// Map is anything indexable as map[i] -> uint8_t&: a plain uint8_t* on the host, a strided view
+// into shared memory in the CUDA kernel (V2). Returns the number of inserted SWAPs.
+template <class Map, class OnSwap>
+QMAP_HD int route(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist,
                   const uint8_t* next_hop, int n_phys, OnSwap on_swap) {
     int count = 0;
     for (int g = 0; g < n_pairs; ++g) {
@@ -49,8 +50,9 @@ struct NoSwapCallback {
     QMAP_HD void operator()(int, int, int) const {}
 };
 
-inline QMAP_HD int count_swaps(const uint8_t* pairs, int n_pairs, uint8_t* l2p, uint8_t* p2l, const uint8_t* dist,
-                               const uint8_t* next_hop, int n_phys) {
+template <class Map>
+QMAP_HD int count_swaps(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist,
+                        const uint8_t* next_hop, int n_phys) {
     return route(pairs, n_pairs, l2p, p2l, dist, next_hop, n_phys, NoSwapCallback{});
 }
 
