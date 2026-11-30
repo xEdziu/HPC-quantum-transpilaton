@@ -1,6 +1,7 @@
 #pragma once
-// Batched GPU fitness (v1, deliberately naive): one thread per individual, all data in global
-// memory, synchronous pageable copies on every evaluate(). Plain C++ header: no CUDA includes.
+// Batched GPU fitness: one thread per individual. V2: the device tables, the pair list and each
+// thread's mapping live in shared memory (V0/V1: global and local memory). Copies are still
+// synchronous and pageable on every evaluate(). Plain C++ header: no CUDA includes.
 #include <cstdint>
 #include <vector>
 
@@ -12,7 +13,7 @@ class GpuFitness {
 public:
     // pairs: flat (a, b) logical pairs as returned by two_qubit_pairs(). Uploads pairs, dist and
     // next_hop once; allocates device buffers for up to max_pop individuals.
-    // Throws std::runtime_error on CUDA errors or n_phys > 32.
+    // Throws std::runtime_error on CUDA errors, n_phys > 32 or a pair list too long for shared memory.
     GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, int max_pop);
     ~GpuFitness();
     GpuFitness(const GpuFitness&) = delete;
@@ -24,6 +25,7 @@ public:
 
 private:
     int n_phys_, n_logical_, n_pairs_, max_pop_;
+    size_t smem_bytes_ = 0;
     uint8_t* d_pop_ = nullptr;
     uint8_t* d_pairs_ = nullptr;
     uint8_t* d_dist_ = nullptr;

@@ -22,23 +22,58 @@ namespace {
 
 constexpr int kMaxPhys = 32;
 constexpr int kBlock = 256;
+// Row pitch of the per-thread mapping tables in shared memory. Entry i of thread t lives at
+// row i, column t, so a warp touching one entry hits consecutive bytes. The +4 shifts every row by
+// one bank, so threads of a warp reading different entries rarely land in the same bank.
+constexpr int kRow = kBlock + 4;
+constexpr size_t kMaxShared = 48 * 1024;  // default dynamic shared memory limit, no opt-in needed
 
-// One thread = one individual. Everything is read from global memory.
+// Shared memory layout: dist | next_hop | pairs | (pad to 4) | l2p rows | p2l rows.
+__host__ __device__ inline int state_offset(int n_phys, int n_pairs) {
+    return (2 * n_phys * n_phys + 2 * n_pairs + 3) & ~3;
+}
+
+__host__ __device__ inline size_t shared_bytes(int n_phys, int n_pairs) {
+    return static_cast<size_t>(state_offset(n_phys, n_pairs)) + static_cast<size_t>(2 * n_phys) * kRow;
+}
+
+// One column of the shared mapping tables: entry i of this thread.
+struct StridedMap {
+    uint8_t* col;
+    __device__ uint8_t& operator[](int i) const { return col[i * kRow]; }
+};
+
+// One thread = one individual (V2). The block first copies dist, next_hop and the pair list into
+// shared memory; each thread keeps its l2p/p2l mapping in shared memory instead of local memory
+// (V1: local arrays, whose writes made up most of the L2 traffic in the ncu profile).
 __global__ void fitness_kernel(const uint8_t* pop, int pop_size, const uint8_t* pairs, int n_pairs,
                                const uint8_t* dist, const uint8_t* next_hop, int n_phys, int n_logical,
                                int* out) {
+    extern __shared__ uint8_t smem[];
+    const int tbl = n_phys * n_phys;
+    uint8_t* s_dist = smem;
+    uint8_t* s_next = smem + tbl;
+    uint8_t* s_pairs = smem + 2 * tbl;
+    uint8_t* s_state = smem + state_offset(n_phys, n_pairs);
+    for (int i = threadIdx.x; i < tbl; i += blockDim.x) {
+        s_dist[i] = dist[i];
+        s_next[i] = next_hop[i];
+    }
+    for (int i = threadIdx.x; i < 2 * n_pairs; i += blockDim.x) s_pairs[i] = pairs[i];
+    __syncthreads();
+
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= pop_size) return;
 
-    uint8_t l2p[kMaxPhys];
-    uint8_t p2l[kMaxPhys];
+    const StridedMap l2p{s_state + threadIdx.x};
+    const StridedMap p2l{s_state + n_phys * kRow + threadIdx.x};
     for (int p = 0; p < n_phys; ++p) p2l[p] = kEmpty;
     for (int i = 0; i < n_logical; ++i) {
         const uint8_t g = pop[idx * n_phys + i];
         l2p[i] = g;
         p2l[g] = static_cast<uint8_t>(i);
     }
-    out[idx] = count_swaps(pairs, n_pairs, l2p, p2l, dist, next_hop, n_phys);
+    out[idx] = count_swaps(s_pairs, n_pairs, l2p, p2l, s_dist, s_next, n_phys);
 }
 
 }  // namespace
@@ -47,6 +82,10 @@ GpuFitness::GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int
     : n_phys_(dev.n_phys), n_logical_(n_logical), n_pairs_(static_cast<int>(pairs.size() / 2)), max_pop_(max_pop) {
     if (n_phys_ > kMaxPhys) throw std::runtime_error("GpuFitness: n_phys exceeds 32");
     if (n_logical_ > n_phys_) throw std::runtime_error("GpuFitness: n_logical exceeds n_phys");
+    smem_bytes_ = shared_bytes(n_phys_, n_pairs_);
+    if (smem_bytes_ > kMaxShared)
+        throw std::runtime_error("GpuFitness: circuit too long for shared memory (" + std::to_string(smem_bytes_) +
+                                 " B > 48 KiB)");
     try {
         const size_t tbl = static_cast<size_t>(n_phys_) * n_phys_;
         QMAP_CUDA_CHECK(cudaMalloc(&d_pop_, static_cast<size_t>(max_pop_) * n_phys_));
@@ -86,7 +125,7 @@ void GpuFitness::evaluate(const uint8_t* pop, int pop_size, int* out) {
 
     nvtxRangePushA("fitness_kernel");
     const int grid = (pop_size + kBlock - 1) / kBlock;
-    fitness_kernel<<<grid, kBlock>>>(d_pop_, pop_size, d_pairs_, n_pairs_, d_dist_, d_next_hop_, n_phys_, n_logical_,
+    fitness_kernel<<<grid, kBlock, smem_bytes_>>>(d_pop_, pop_size, d_pairs_, n_pairs_, d_dist_, d_next_hop_, n_phys_, n_logical_,
                                      d_out_);
     err = cudaGetLastError();
     if (err == cudaSuccess) err = cudaDeviceSynchronize();
