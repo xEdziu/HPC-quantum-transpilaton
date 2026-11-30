@@ -557,3 +557,25 @@ na hoście; kernel i kopie są drugorzędne, a koszt MPI pomijalny.
 
 Każdy z powyższych punktów wymaga pomiaru przed i po zmianie (Nsight Systems `nsys`, Nsight Compute `ncu`),
 zanim trafi do wyników; nie zakładamy z góry, że przyniesie zysk.
+
+## Iteracja III – V2: kernel oceny w pamięci współdzielonej (2026-11-30)
+
+**Wąskie gardło (z profilu V1):** na RTX 5080 kernel oceny zajmował 58 % czasu generacji. Profil `ncu` (V0, ten sam
+kod kernela) pokazał ograniczenie przez L2 (91,8 %), z czego 89 % ruchu L2 to zapisy tablic `l2p`/`p2l` do pamięci
+lokalnej, a przestoje warpów skupiały się na dostępach do `dist`/`next_hop` w pamięci globalnej.
+
+**Zmiana:** blok kopiuje `dist`, `next_hop` i listę par CX do pamięci współdzielonej; tablice `l2p`/`p2l` każdego
+wątku też leżą w pamięci współdzielonej (wpis `i` wątku `t` w wierszu `i`, kolumnie `t`, wiersze przesunięte o
+4 B przeciw konfliktom banków). Algorytm routera bez zmian (ta sama funkcja `route` dla CPU i GPU, sparametryzowana
+typem tablicy). Poprawność: ctest 4/4 (GPU = CPU dla 10 000 losowych permutacji na każdej instancji), pytest 61/61.
+
+**Szybki pomiar** (`nsys`, qft_n12, populacja 262 144, 50 generacji, RTX 5080, `results/prof-v2`):
+
+| | V0 | V1 | V2 |
+|---|---:|---:|---:|
+| Kernel (mediana, CUPTI) [ms] | 2,9 | 4,9 | **0,45** |
+| Generacja [ms] | 48,3 | 9,2 | ok. 3,1 |
+
+Kernel jest 10,8× szybszy niż w V1 (6,4× względem V0). Najlepszy wynik i średnie przystosowanie w 50. generacji są
+identyczne jak w V1 (165 i 283,50), bo zmienił się tylko sposób liczenia oceny, nie jej wartość. Po V2 największą
+częścią generacji znów są operatory GA na CPU (ok. 2,1 z 3,1 ms), potem kopia populacji H2D (0,4 ms).
