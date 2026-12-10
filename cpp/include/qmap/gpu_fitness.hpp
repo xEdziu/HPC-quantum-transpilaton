@@ -13,8 +13,9 @@ class GpuFitness {
 public:
     // pairs: flat (a, b) logical pairs as returned by two_qubit_pairs(). Uploads pairs, dist and
     // next_hop once; allocates device buffers for up to max_pop individuals.
+    // lookahead: router depth k (0 = greedy route(), k > 0 = route_lookahead(), see router.hpp).
     // Throws std::runtime_error on CUDA errors, n_phys > 32 or a pair list too long for shared memory.
-    GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, int max_pop);
+    GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, int max_pop, int lookahead = 0);
     ~GpuFitness();
     GpuFitness(const GpuFitness&) = delete;
     GpuFitness& operator=(const GpuFitness&) = delete;
@@ -30,7 +31,7 @@ public:
     size_t device_mem_total_bytes() const { return mem_total_bytes_; }
 
 private:
-    int n_phys_, n_logical_, n_pairs_, max_pop_;
+    int n_phys_, n_logical_, n_pairs_, max_pop_, lookahead_;
     size_t smem_bytes_ = 0;
     size_t alloc_bytes_ = 0, mem_used_bytes_ = 0, mem_total_bytes_ = 0;
     uint8_t* d_pop_ = nullptr;

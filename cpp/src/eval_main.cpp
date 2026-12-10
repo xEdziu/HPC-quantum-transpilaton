@@ -17,7 +17,7 @@ namespace {
 
 const char* kUsage =
     "usage: qmap_eval --instance <qasm> --device <json> [--layout 3,0,5,...] "
-    "[--out-qasm <path>] [--out-layout <path>]\n";
+    "[--out-qasm <path>] [--out-layout <path>] [--lookahead K]\n";
 
 std::vector<int> parse_layout(const std::string& s) {
     std::vector<int> v;
@@ -38,6 +38,7 @@ std::vector<int> parse_layout(const std::string& s) {
 int main(int argc, char** argv) {
     std::string instance, device, layout_arg, out_qasm, out_layout;
     bool have_layout = false;
+    int lookahead = 0;
     try {
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
@@ -48,6 +49,11 @@ int main(int argc, char** argv) {
             else if (a == "--layout") { layout_arg = v; have_layout = true; }
             else if (a == "--out-qasm") out_qasm = v;
             else if (a == "--out-layout") out_layout = v;
+            else if (a == "--lookahead") {
+                size_t used = 0;
+                lookahead = std::stoi(v, &used);
+                if (used != v.size() || lookahead < 0) throw std::runtime_error("--lookahead must be an integer >= 0");
+            }
             else throw std::runtime_error("unknown option " + a);
         }
         if (instance.empty() || device.empty()) throw std::runtime_error("--instance and --device are required");
@@ -63,7 +69,7 @@ int main(int argc, char** argv) {
             std::iota(layout.begin(), layout.end(), 0);
         }
         // route_circuit validates length, range and duplicates.
-        const qmap::RoutedCircuit r = qmap::route_circuit(dev, circuit, layout);
+        const qmap::RoutedCircuit r = qmap::route_circuit(dev, circuit, layout, lookahead);
 
         std::printf("swaps=%d\n", r.swaps);
         qmap::write_routed(dev, r, out_qasm, out_layout);

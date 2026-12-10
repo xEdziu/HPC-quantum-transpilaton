@@ -74,6 +74,12 @@ def test_plan_explicit_target_keeps_tag_layout():
     assert "results\\runs\\rtx5080\\qft_n8\\target25\\rep1" in mpi[0] and "--target 25 " in mpi[0]
 
 
+def test_plan_lookahead_flag_only_when_set():
+    args = ["qft_n8"], ["rtx5080"], {("qft_n8", "target25"): 25}, 1, 60, "adaptiveB", "all", "results\\runs"
+    assert "--lookahead" not in ex.build_script(CLUSTER, *args)
+    assert "--lookahead 4 " in ex.build_script(CLUSTER, *args, lookahead=4)
+
+
 def test_plan_script_is_ascii_and_resumable():
     text = plan_text(ex.DEFAULT_CONFIGS)
     text.encode("ascii")

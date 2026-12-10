@@ -48,7 +48,7 @@ struct StridedMap {
 // (V1: local arrays, whose writes made up most of the L2 traffic in the ncu profile).
 __global__ void fitness_kernel(const uint8_t* pop, int pop_size, const uint8_t* pairs, int n_pairs,
                                const uint8_t* dist, const uint8_t* next_hop, int n_phys, int n_logical,
-                               int* out) {
+                               int lookahead, int* out) {
     extern __shared__ uint8_t smem[];
     const int tbl = n_phys * n_phys;
     uint8_t* s_dist = smem;
@@ -73,13 +73,19 @@ __global__ void fitness_kernel(const uint8_t* pop, int pop_size, const uint8_t* 
         l2p[i] = g;
         p2l[g] = static_cast<uint8_t>(i);
     }
-    out[idx] = count_swaps(s_pairs, n_pairs, l2p, p2l, s_dist, s_next, n_phys);
+    out[idx] = count_swaps(s_pairs, n_pairs, l2p, p2l, s_dist, s_next, n_phys, lookahead);
 }
 
 }  // namespace
 
-GpuFitness::GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, int max_pop)
-    : n_phys_(dev.n_phys), n_logical_(n_logical), n_pairs_(static_cast<int>(pairs.size() / 2)), max_pop_(max_pop) {
+GpuFitness::GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, int max_pop,
+                       int lookahead)
+    : n_phys_(dev.n_phys),
+      n_logical_(n_logical),
+      n_pairs_(static_cast<int>(pairs.size() / 2)),
+      max_pop_(max_pop),
+      lookahead_(lookahead) {
+    if (lookahead_ < 0) throw std::runtime_error("GpuFitness: lookahead must be >= 0");
     if (n_phys_ > kMaxPhys) throw std::runtime_error("GpuFitness: n_phys exceeds 32");
     if (n_logical_ > n_phys_) throw std::runtime_error("GpuFitness: n_logical exceeds n_phys");
     smem_bytes_ = shared_bytes(n_phys_, n_pairs_);
@@ -133,7 +139,7 @@ void GpuFitness::evaluate(const uint8_t* pop, int pop_size, int* out) {
     nvtxRangePushA("fitness_kernel");
     const int grid = (pop_size + kBlock - 1) / kBlock;
     fitness_kernel<<<grid, kBlock, smem_bytes_>>>(d_pop_, pop_size, d_pairs_, n_pairs_, d_dist_, d_next_hop_, n_phys_, n_logical_,
-                                     d_out_);
+                                     lookahead_, d_out_);
     err = cudaGetLastError();
     if (err == cudaSuccess) err = cudaDeviceSynchronize();
     nvtxRangePop();

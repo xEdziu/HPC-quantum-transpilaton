@@ -15,7 +15,9 @@ struct RoutedCircuit {
 };
 
 // `initial` holds circuit.n_qubits distinct physical indices < device.n_phys.
-// Throws std::runtime_error if it does not.
-RoutedCircuit route_circuit(const Device& dev, const Circuit& circuit, const std::vector<int>& initial);
+// Throws std::runtime_error if it does not. `lookahead` is the router depth k (0 = greedy), the same
+// value the fitness evaluation uses.
+RoutedCircuit route_circuit(const Device& dev, const Circuit& circuit, const std::vector<int>& initial,
+                            int lookahead = 0);
 
 }  // namespace qmap
