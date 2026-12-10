@@ -14,7 +14,8 @@ struct SwapEvent {
 };
 }  // namespace
 
-RoutedCircuit route_circuit(const Device& dev, const Circuit& circuit, const std::vector<int>& initial) {
+RoutedCircuit route_circuit(const Device& dev, const Circuit& circuit, const std::vector<int>& initial,
+                            int lookahead) {
     const int n = circuit.n_qubits;
     const int n_phys = dev.n_phys;
     if (n > n_phys) throw std::runtime_error("circuit has more qubits than the device");
@@ -32,10 +33,10 @@ RoutedCircuit route_circuit(const Device& dev, const Circuit& circuit, const std
     const std::vector<uint8_t> pairs = two_qubit_pairs(circuit);
     const int n_pairs = static_cast<int>(pairs.size() / 2);
     std::vector<SwapEvent> events;
-    // route() mutates l2p/p2l; keep the initial mapping for the replay below.
+    // The router mutates l2p/p2l; keep the initial mapping for the replay below.
     std::vector<uint8_t> cur_l2p = l2p;
-    const int swaps = route(pairs.data(), n_pairs, l2p.data(), p2l.data(), dev.dist.data(), dev.next_hop.data(),
-                            n_phys, [&events](int g, int a, int b) { events.push_back({g, a, b}); });
+    const int swaps = route_k(pairs.data(), n_pairs, l2p.data(), p2l.data(), dev.dist.data(), dev.next_hop.data(),
+                              n_phys, lookahead, [&events](int g, int a, int b) { events.push_back({g, a, b}); });
 
     RoutedCircuit out;
     out.initial = initial;
