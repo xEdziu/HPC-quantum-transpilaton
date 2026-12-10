@@ -27,9 +27,10 @@ const char* kUsage =
     "usage: qmap_ga --instance <qasm> --device <json> [--pop N] [--generations N] [--max-time S] [--target N[,N...]]\n"
     "               [--seed N] [--tournament K] [--pc P] [--pm P] [--elite E] [--threads N] [--log <csv>]\n"
     "               [--migration fixed:N|adaptiveA|adaptiveB] [--topology all|ring] [--out-qasm <path> --out-layout <path>]\n"
-    "               [--summary <json>]\n"
+    "               [--summary <json>] [--lookahead K]\n"
     "  --log writes one CSV per rank: results/run.csv -> results/run_r0.csv, results/run_r1.csv, ...\n"
     "  --summary: rank 0 writes the global result and run parameters as JSON\n"
+    "  --lookahead: router depth K >= 0 (default 0 = greedy router; K > 0 scores SWAP candidates over the next K gates)\n"
     "  --threads: host threads for the GA operators (default 0 = all cores); results do not depend on it\n"
     "  --target: one value, or a comma-separated list (e.g. 172,164,161): the run stops at the smallest and\n"
     "            records the time to each; -1 = no target. Every rank must get the same list.\n";
@@ -101,6 +102,7 @@ int main(int argc, char** argv) {
     std::string instance, device, log_path, out_qasm, out_layout, summary_path, migration_arg = "fixed:100",
         topology_arg = "all";
     qmap::GaParams params;
+    int lookahead = 0;
     uint64_t seed_arg = params.seed;  // user seed; params.seed is replaced by the per-rank seed
     qmap::MigrationPolicy migration;
     qmap::Topology topology = qmap::Topology::All;
@@ -125,6 +127,7 @@ int main(int argc, char** argv) {
             else if (a == "--pm") params.p_mutation = to_double(a, v);
             else if (a == "--elite") params.elite = to_int(a, v);
             else if (a == "--threads") params.threads = to_int(a, v);
+            else if (a == "--lookahead") lookahead = to_int(a, v);
             else if (a == "--log") log_path = v;
             else if (a == "--migration") { migration = qmap::parse_migration(v); migration_arg = v; }
             else if (a == "--topology") { topology = qmap::parse_topology(v); topology_arg = v; }
@@ -142,6 +145,7 @@ int main(int argc, char** argv) {
         if (params.p_mutation < 0 || params.p_mutation > 1) throw std::invalid_argument("--pm must be in [0, 1]");
         if (params.elite < 0 || params.elite > params.pop_size)
             throw std::invalid_argument("--elite must be in [0, pop]");
+        if (lookahead < 0) throw std::invalid_argument("--lookahead must be >= 0");
         if (out_qasm.empty() != out_layout.empty())
             throw std::invalid_argument("--out-qasm and --out-layout must be given together");
     } catch (const std::exception& e) {  // includes std::stoi/stod errors
@@ -153,7 +157,8 @@ int main(int argc, char** argv) {
         const qmap::Device dev = qmap::load_device(device);
         const qmap::Circuit circuit = qmap::parse_qasm_file(instance);
         if (circuit.n_qubits > dev.n_phys) throw std::runtime_error("circuit has more qubits than the device");
-        qmap::GpuFitness gpu(dev, qmap::two_qubit_pairs(circuit), circuit.n_qubits, params.pop_size);
+        qmap::GpuFitness gpu(dev, qmap::two_qubit_pairs(circuit), circuit.n_qubits, params.pop_size,
+                            lookahead);
         params.seed = qmap::rank_seed(params.seed, mpi.rank());
 
         qmap::Island island(
@@ -201,7 +206,7 @@ int main(int argc, char** argv) {
         if (mpi.rank() == 0) {
             // Sanity: the GPU fitness of the best chromosome must equal the host router's SWAP count.
             std::vector<int> layout(global.best.begin(), global.best.begin() + circuit.n_qubits);
-            const qmap::RoutedCircuit routed = qmap::route_circuit(dev, circuit, layout);
+            const qmap::RoutedCircuit routed = qmap::route_circuit(dev, circuit, layout, lookahead);
             if (routed.swaps != global.best_fitness)
                 throw std::runtime_error("GPU fitness " + std::to_string(global.best_fitness) +
                                          " != host router swaps " + std::to_string(routed.swaps));
@@ -235,6 +240,7 @@ int main(int argc, char** argv) {
                 j["ttt_by_target"] = ttt_map;
                 j["migration"] = migration_arg;
                 j["topology"] = topology_arg;
+                j["lookahead"] = lookahead;
                 j["n_ranks"] = mpi.size();
                 j["threads"] = qmap::effective_threads(params.threads);  // rank 0
                 // Resource use of rank 0 only (this process / its GPU context).
