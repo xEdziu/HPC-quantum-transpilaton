@@ -9,6 +9,7 @@
 
 #include "qmap/device.hpp"
 #include "qmap/qasm_io.hpp"
+#include "qmap/resources.hpp"
 #include "qmap/route_circuit.hpp"
 #include "qmap/router.hpp"
 
@@ -167,6 +168,8 @@ static void test_route_instances() {
     }
 }
 
+static void test_peak_rss() { CHECK(peak_rss_bytes() > 0); }
+
 int main() {
     const struct {
         const char* name;
@@ -175,7 +178,8 @@ int main() {
                  {"next_hop_tie_break", test_next_hop_tie_break},
                  {"falcon_tables", test_falcon_tables},
                  {"parse_instances", test_parse_instances},
-                 {"route_instances", test_route_instances}};
+                 {"route_instances", test_route_instances},
+                 {"peak_rss", test_peak_rss}};
     for (const auto& c : cases) {
         const int before = g_failures;
         try {
