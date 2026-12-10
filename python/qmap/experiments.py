@@ -51,8 +51,8 @@ def mpiexec_timeout(max_time):
     return math.ceil(max_time) + MPIEXEC_TIMEOUT_MARGIN_S
 
 
-def rank_command(cluster, host, instance, target, seed, max_time, migration, topology, run_dir, rank0):
-    """One mpiexec section (-n 1 -host H exe args) for a single rank."""
+def rank_command(cluster, host, instance, target, seed, max_time, migration, topology, run_dir, rank0, lookahead=0):
+    """One mpiexec section (-n 1 -host H exe args) for a single rank. lookahead 0 = greedy router, flag omitted."""
     args = [
         f"-n 1 -host {host['host']} {cluster['exe']}",
         f"--instance data\\instances\\{instance}.qasm", f"--device {cluster['device']}",
@@ -62,6 +62,8 @@ def rank_command(cluster, host, instance, target, seed, max_time, migration, top
         f"--target {target}", f"--seed {seed}",
         f"--migration {migration}", f"--topology {topology}", f"--log {run_dir}\\run.csv",
     ]
+    if lookahead:
+        args.append(f"--lookahead {lookahead}")
     if rank0:
         args += [f"--summary {run_dir}\\summary.json", f"--out-qasm {run_dir}\\best.qasm",
                  f"--out-layout {run_dir}\\best.json"]
@@ -73,7 +75,8 @@ def target_list(targets, instance):
     return ",".join(str(t) for t in sorted({t for (i, _), t in targets.items() if i == instance}, reverse=True))
 
 
-def build_script(cluster, instances, configs, targets, reps, max_time, migration, topology, out, multi=False):
+def build_script(cluster, instances, configs, targets, reps, max_time, migration, topology, out, multi=False,
+                 lookahead=0):
     """PowerShell script text (ASCII only); targets = {(instance, tag): target}.
 
     multi: one run per (rep, instance, config) with all targets of the instance in one --target list."""
@@ -101,7 +104,7 @@ def build_script(cluster, instances, configs, targets, reps, max_time, migration
                     members = [hosts[n] for n in config.split("+")]
                     run_dir = f"{out}\\{config}\\{instance}" + (f"\\{tag}" if tag else "") + f"\\rep{rep}"
                     ranks = [rank_command(cluster, h, instance, target, rep, max_time, migration, topology,
-                                          run_dir, i == 0) for i, h in enumerate(members)]
+                                          run_dir, i == 0, lookahead) for i, h in enumerate(members)]
                     lines.append(f"if (-not (Test-Path {run_dir}\\summary.json)) {{")
                     # local dir for Tee-Object; qmap_ga creates the run dir on remote hosts itself
                     lines.append(f"    New-Item -ItemType Directory -Force {run_dir} | Out-Null")
@@ -125,7 +128,7 @@ def cmd_plan(a):
         instances = a.instances
         targets = {(i, f"target{a.target}"): a.target for i in instances}
     text = build_script(cluster, instances, a.configs, targets, a.reps, a.max_time, a.migration, a.topology,
-                        a.out.replace("/", "\\"), multi=bool(a.targets_from))
+                        a.out.replace("/", "\\"), multi=bool(a.targets_from), lookahead=a.lookahead)
     path = Path(a.script)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="ascii", newline="\n") as f:  # raises on non-ASCII
@@ -732,6 +735,7 @@ def build_parser():
     p.add_argument("--max-time", type=float, default=120)
     p.add_argument("--migration", default="adaptiveB")
     p.add_argument("--topology", default="all")
+    p.add_argument("--lookahead", type=int, default=0, help="router depth K for qmap_ga (0 = greedy, flag omitted)")
     p.add_argument("--out", default="results/runs")
     p.add_argument("--script", default="run_all.ps1")
     p.set_defaults(func=cmd_plan)
