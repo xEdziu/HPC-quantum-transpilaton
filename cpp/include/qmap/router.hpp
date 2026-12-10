@@ -13,6 +13,17 @@ namespace qmap {
 
 constexpr uint8_t kEmpty = 0xFF;  // p2l entry of a physical qubit holding no logical qubit
 
+// Swaps the contents of physical qubits p and w in both tables (either may hold no logical qubit).
+template <class Map>
+QMAP_HD void swap_physical(Map l2p, Map p2l, int p, int w) {
+    const uint8_t at_p = p2l[p];
+    const uint8_t at_w = p2l[w];
+    p2l[p] = at_w;
+    p2l[w] = at_p;
+    if (at_p != kEmpty) l2p[at_p] = static_cast<uint8_t>(w);
+    if (at_w != kEmpty) l2p[at_w] = static_cast<uint8_t>(p);
+}
+
 // Greedy shortest-path router (v1, deliberately naive: no lookahead, no dedup of repeated
 // pairs, no tie-breaking beyond the lowest-index next hop stored in `next_hop`).
 //
@@ -34,11 +45,7 @@ QMAP_HD int route(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uin
         while (dist[l2p[a] * n_phys + l2p[b]] > 1) {
             const int pa = l2p[a];
             const int w = next_hop[pa * n_phys + l2p[b]];
-            const uint8_t other = p2l[w];
-            p2l[w] = static_cast<uint8_t>(a);
-            p2l[pa] = other;
-            l2p[a] = static_cast<uint8_t>(w);
-            if (other != kEmpty) l2p[other] = static_cast<uint8_t>(pa);
+            swap_physical(l2p, p2l, pa, w);
             on_swap(g, pa, w);
             ++count;
         }
