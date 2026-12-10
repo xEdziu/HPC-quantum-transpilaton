@@ -40,12 +40,13 @@ static std::vector<fs::path> instance_files() {
 }
 
 // CPU reference: same convention as the kernel (logical i starts at gene[i], i < n_logical).
-static int cpu_fitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, const uint8_t* genes) {
+static int cpu_fitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, const uint8_t* genes,
+                       int k = 0) {
     const int n = dev.n_phys;
     std::vector<uint8_t> l2p(genes, genes + n_logical), p2l(static_cast<size_t>(n), kEmpty);
     for (int i = 0; i < n_logical; ++i) p2l[genes[i]] = static_cast<uint8_t>(i);
     return count_swaps(pairs.data(), static_cast<int>(pairs.size() / 2), l2p.data(), p2l.data(), dev.dist.data(),
-                       dev.next_hop.data(), n);
+                       dev.next_hop.data(), n, k);
 }
 
 // Row 0 is the identity, the rest are random permutations.
@@ -62,12 +63,12 @@ static std::vector<uint8_t> make_population(int n_phys, int pop_size, std::mt199
 
 // Returns the number of mismatches between GPU and CPU for the first pop_size rows of `pop`.
 static int compare(GpuFitness& gpu, const Device& dev, const std::vector<uint8_t>& pairs, int n_logical,
-                   const std::vector<uint8_t>& pop, int pop_size) {
+                   const std::vector<uint8_t>& pop, int pop_size, int k = 0) {
     std::vector<int> out(static_cast<size_t>(pop_size), -1);
     gpu.evaluate(pop.data(), pop_size, out.data());
     int bad = 0;
     for (int i = 0; i < pop_size; ++i)
-        if (out[static_cast<size_t>(i)] != cpu_fitness(dev, pairs, n_logical, &pop[static_cast<size_t>(i) * dev.n_phys]))
+        if (out[static_cast<size_t>(i)] != cpu_fitness(dev, pairs, n_logical, &pop[static_cast<size_t>(i) * dev.n_phys], k))
             ++bad;
     return bad;
 }
@@ -83,6 +84,23 @@ static void test_instances() {
         const std::vector<uint8_t> pop = make_population(dev.n_phys, kPop, rng);
         const int bad = compare(gpu, dev, pairs, c.n_qubits, pop, kPop);
         std::printf("  %-14s pop=%d mismatches=%d\n", file.stem().string().c_str(), kPop, bad);
+        CHECK(bad == 0);
+    }
+}
+
+// Lookahead router (k = 4) on the GPU must give the same SWAP counts as the host.
+static void test_lookahead_instances() {
+    const Device dev = load_device(data_path("devices/falcon27.json"));
+    std::mt19937 rng(4242);
+    constexpr int kPop = 2000;
+    constexpr int kLookahead = 4;
+    for (const auto& file : instance_files()) {
+        const Circuit c = parse_qasm_file(file.string());
+        const std::vector<uint8_t> pairs = two_qubit_pairs(c);
+        GpuFitness gpu(dev, pairs, c.n_qubits, kPop, kLookahead);
+        const std::vector<uint8_t> pop = make_population(dev.n_phys, kPop, rng);
+        const int bad = compare(gpu, dev, pairs, c.n_qubits, pop, kPop, kLookahead);
+        std::printf("  %-14s k=%d pop=%d mismatches=%d\n", file.stem().string().c_str(), kLookahead, kPop, bad);
         CHECK(bad == 0);
     }
 }
@@ -137,6 +155,7 @@ int main() {
         const char* name;
         void (*fn)();
     } cases[] = {{"gpu_vs_cpu_instances", test_instances},
+                 {"gpu_vs_cpu_lookahead", test_lookahead_instances},
                  {"odd_pop_sizes", test_odd_sizes},
                  {"pop_too_large_throws", test_pop_too_large_throws},
                  {"too_long_circuit_throws", test_too_long_circuit_throws}};
