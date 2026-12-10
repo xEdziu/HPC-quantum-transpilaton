@@ -239,8 +239,10 @@ static void test_lookahead_valid_and_deterministic() {
                 const RouteTrace again = trace_route(d, pairs, l2p, p2l, k);
                 CHECK(t.swaps == again.swaps && t.l2p == again.l2p && t.events == again.events);
                 CHECK(t.swaps >= 0 && static_cast<size_t>(t.swaps) == t.events.size());
-                CHECK(t.swaps == count_swaps(pairs.data(), n_pairs, l2p.data(), p2l.data(), d.dist.data(),
-                                             d.next_hop.data(), d.n_phys, k));  // dispatcher with k > 0
+                // Dispatcher with k > 0; it routes in place, so give it copies and keep the initial mapping.
+                std::vector<uint8_t> l2p_copy = l2p, p2l_copy = p2l;
+                CHECK(t.swaps == count_swaps(pairs.data(), n_pairs, l2p_copy.data(), p2l_copy.data(), d.dist.data(),
+                                             d.next_hop.data(), d.n_phys, k));
 
                 // Replay the recorded SWAPs on the initial mapping: each is on a coupler, and every gate's
                 // endpoints are adjacent when its turn comes.
