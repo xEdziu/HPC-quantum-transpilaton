@@ -97,6 +97,7 @@ struct Island::Impl {
                       &p.req);
             ++sent_to[static_cast<size_t>(dest)];
             ++stats.migrants_sent;
+            stats.migration_bytes_sent += static_cast<long long>(p.buf.size());
         }
     }
 
@@ -130,6 +131,7 @@ struct Island::Impl {
             std::memcpy(&fitness, buf.data() + n_phys, sizeof(int));
             view.immigrate(buf.data(), fitness);
             ++stats.migrants_received;
+            stats.migration_bytes_received += static_cast<long long>(message_bytes());
             if (fitness < best_fitness) {
                 best_fitness = fitness;
                 best_genes.assign(buf.begin(), buf.begin() + n_phys);
@@ -157,7 +159,10 @@ struct Island::Impl {
                 MPI_Status st;
                 MPI_Recv(buf.data(), static_cast<int>(buf.size()), MPI_BYTE, src, MPI_ANY_TAG, MPI_COMM_WORLD, &st);
                 ++received_from[static_cast<size_t>(src)];
-                if (st.MPI_TAG == kTagMigrant) ++stats.migrants_received;
+                if (st.MPI_TAG == kTagMigrant) {
+                    ++stats.migrants_received;
+                    stats.migration_bytes_received += static_cast<long long>(message_bytes());
+                }
             }
         }
     }

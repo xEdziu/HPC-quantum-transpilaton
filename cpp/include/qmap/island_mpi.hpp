@@ -36,6 +36,8 @@ uint64_t rank_seed(uint64_t seed, int rank);
 struct IslandStats {
     long long migrants_sent = 0;      // migrant messages posted (STOP messages not counted)
     long long migrants_received = 0;  // migrant messages received, including those drained at termination
+    long long migration_bytes_sent = 0;      // payload bytes of the migrant messages sent
+    long long migration_bytes_received = 0;  // payload bytes of the migrant messages received
     int interval = 0;                 // current migration interval tau (generations)
 };
 

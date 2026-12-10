@@ -23,9 +23,16 @@ public:
     // out: pop_size SWAP counts. Throws if pop_size > max_pop.
     void evaluate(const uint8_t* pop, int pop_size, int* out);
 
+    // Bytes this object allocated with cudaMalloc.
+    size_t alloc_bytes() const { return alloc_bytes_; }
+    // Device-wide memory (all processes) sampled right after the allocations; 0 if unavailable.
+    size_t device_mem_used_bytes() const { return mem_used_bytes_; }
+    size_t device_mem_total_bytes() const { return mem_total_bytes_; }
+
 private:
     int n_phys_, n_logical_, n_pairs_, max_pop_;
     size_t smem_bytes_ = 0;
+    size_t alloc_bytes_ = 0, mem_used_bytes_ = 0, mem_total_bytes_ = 0;
     uint8_t* d_pop_ = nullptr;
     uint8_t* d_pairs_ = nullptr;
     uint8_t* d_dist_ = nullptr;

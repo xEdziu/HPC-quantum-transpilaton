@@ -83,7 +83,7 @@ Wyjście `qmap_ga`: każdy rank drukuje `rank=<r> best=<SWAP> generations=<G> ev
 Opcje: `--pop`, `--generations`, `--max-time`, `--target N[,N...]` (lista celów: koniec przy najmniejszym, czas do każdego
 w `ttt_by_target`, [ADR 0012](docs/adr/0012-wiele-progow-ttt.md)), `--seed`, `--tournament`, `--pc`, `--pm`, `--elite`,
 `--migration fixed:N|adaptiveA|adaptiveB` (domyślnie `fixed:100`), `--topology all|ring` (domyślnie `all`),
-`--summary <json>` (rank 0 zapisuje wynik globalny i parametry przebiegu: `best`, `best_rank`, `ttt_s` lub `null`, `evals`, `time_s`, `rank0_stop`, `instance`, `pop`, `seed`, `target` (najmniejszy), `targets`, `ttt_by_target`, `migration`, `topology`, `n_ranks`).
+`--summary <json>` (rank 0 zapisuje wynik globalny i parametry przebiegu: `best`, `best_rank`, `ttt_s` lub `null`, `evals`, `time_s`, `rank0_stop`, `instance`, `pop`, `seed`, `target` (najmniejszy), `targets`, `ttt_by_target`, `migration`, `topology`, `n_ranks`, `threads`, a także zasoby rank 0: `peak_rss_bytes` (szczytowy working set procesu), `gpu_alloc_bytes` (bajty z `cudaMalloc` w `GpuFitness`), `gpu_mem_used_bytes` / `gpu_mem_total_bytes` (pamięć całego GPU po alokacjach) oraz `migration_bytes_sent` / `migration_bytes_received` (bajty migrantów rank 0, bez STOP)).
 `qmap_ga` zawsze działa pod MPI (bez `mpiexec` jako pojedyncza wyspa); `--log` zapisuje osobny plik na każdą
 rangę (`results\run.csv` → `results\run_r0.csv`, `results\run_r1.csv`, …), a `--out-qasm` / `--out-layout` zapisuje tylko rank 0 (globalnie najlepszy wynik).
 

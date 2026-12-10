@@ -88,11 +88,18 @@ GpuFitness::GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int
                                  " B > 48 KiB)");
     try {
         const size_t tbl = static_cast<size_t>(n_phys_) * n_phys_;
-        QMAP_CUDA_CHECK(cudaMalloc(&d_pop_, static_cast<size_t>(max_pop_) * n_phys_));
-        QMAP_CUDA_CHECK(cudaMalloc(&d_pairs_, pairs.size() ? pairs.size() : 1));
-        QMAP_CUDA_CHECK(cudaMalloc(&d_dist_, tbl));
-        QMAP_CUDA_CHECK(cudaMalloc(&d_next_hop_, tbl));
-        QMAP_CUDA_CHECK(cudaMalloc(&d_out_, static_cast<size_t>(max_pop_) * sizeof(int)));
+        const auto alloc = [this](auto*& ptr, size_t bytes) {
+            QMAP_CUDA_CHECK(cudaMalloc(&ptr, bytes));
+            alloc_bytes_ += bytes;
+        };
+        alloc(d_pop_, static_cast<size_t>(max_pop_) * n_phys_);
+        alloc(d_pairs_, pairs.size() ? pairs.size() : 1);
+        alloc(d_dist_, tbl);
+        alloc(d_next_hop_, tbl);
+        alloc(d_out_, static_cast<size_t>(max_pop_) * sizeof(int));
+        size_t free_b = 0;
+        QMAP_CUDA_CHECK(cudaMemGetInfo(&free_b, &mem_total_bytes_));
+        mem_used_bytes_ = mem_total_bytes_ - free_b;
         QMAP_CUDA_CHECK(cudaMemcpy(d_pairs_, pairs.data(), pairs.size(), cudaMemcpyHostToDevice));
         QMAP_CUDA_CHECK(cudaMemcpy(d_dist_, dev.dist.data(), tbl, cudaMemcpyHostToDevice));
         QMAP_CUDA_CHECK(cudaMemcpy(d_next_hop_, dev.next_hop.data(), tbl, cudaMemcpyHostToDevice));
