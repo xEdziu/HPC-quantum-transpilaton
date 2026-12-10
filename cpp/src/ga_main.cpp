@@ -18,6 +18,7 @@
 #include "qmap/migration.hpp"
 #include "qmap/output.hpp"
 #include "qmap/qasm_io.hpp"
+#include "qmap/resources.hpp"
 #include "qmap/route_circuit.hpp"
 
 namespace {
@@ -236,6 +237,13 @@ int main(int argc, char** argv) {
                 j["topology"] = topology_arg;
                 j["n_ranks"] = mpi.size();
                 j["threads"] = qmap::effective_threads(params.threads);  // rank 0
+                // Resource use of rank 0 only (this process / its GPU context).
+                j["peak_rss_bytes"] = qmap::peak_rss_bytes();
+                j["gpu_alloc_bytes"] = gpu.alloc_bytes();
+                j["gpu_mem_used_bytes"] = gpu.device_mem_used_bytes();
+                j["gpu_mem_total_bytes"] = gpu.device_mem_total_bytes();
+                j["migration_bytes_sent"] = island.stats().migration_bytes_sent;
+                j["migration_bytes_received"] = island.stats().migration_bytes_received;
                 std::ofstream out = qmap::open_output(summary_path);
                 out <<j.dump(2) << "\n";
             }

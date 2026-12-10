@@ -31,9 +31,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(json)
 
-add_library(qmap_core STATIC src/device.cpp src/qasm_io.cpp src/route_circuit.cpp src/output.cpp src/ga.cpp src/migration.cpp)
+add_library(qmap_core STATIC src/device.cpp src/qasm_io.cpp src/route_circuit.cpp src/output.cpp src/ga.cpp src/migration.cpp src/resources.cpp)
 target_include_directories(qmap_core PUBLIC include)
 target_link_libraries(qmap_core PUBLIC nlohmann_json::nlohmann_json OpenMP::OpenMP_CXX)
+if(WIN32)
+  target_link_libraries(qmap_core PUBLIC psapi)  # GetProcessMemoryInfo
+endif()
 
 add_library(qmap_gpu STATIC src/gpu_fitness.cu)
 target_include_directories(qmap_gpu PUBLIC include)

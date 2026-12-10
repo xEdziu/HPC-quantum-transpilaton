@@ -100,6 +100,7 @@ static int max_over_ranks(int v) {
 // Nothing may be lost or left unreceived: every migrant posted is received by someone.
 static void check_message_balance(const Outcome& o) {
     CHECK(sum_over_ranks(o.stats.migrants_sent) == sum_over_ranks(o.stats.migrants_received));
+    CHECK(sum_over_ranks(o.stats.migration_bytes_sent) == sum_over_ranks(o.stats.migration_bytes_received));
 }
 
 static void check_global_agreement(const CpuProblem& p, const Outcome& o) {
@@ -130,6 +131,8 @@ static void test_fixed_all(const CpuProblem& p) {
     CHECK(o.stats.migrants_sent == 10LL * (size - 1));  // generations 5, 10, ..., 50 to every other rank
     CHECK(o.stats.migrants_received > 0);
     check_message_balance(o);
+    CHECK(o.stats.migration_bytes_sent ==
+          o.stats.migrants_sent * (p.dev.n_phys + static_cast<long long>(sizeof(int))));
     check_global_agreement(p, o);
     if (g_rank == 0) {
         CHECK(o.global.evals == static_cast<long long>(size) * 51 * 64);

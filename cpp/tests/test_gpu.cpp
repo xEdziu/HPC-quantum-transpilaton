@@ -93,6 +93,8 @@ static void test_odd_sizes() {
     const std::vector<uint8_t> pairs = two_qubit_pairs(c);
     std::mt19937 rng(777);
     GpuFitness gpu(dev, pairs, c.n_qubits, 1000);
+    CHECK(gpu.alloc_bytes() > 0);
+    CHECK(gpu.device_mem_total_bytes() >= gpu.device_mem_used_bytes());
     const std::vector<uint8_t> pop = make_population(dev.n_phys, 1000, rng);
     for (const int n : {1000, 257, 1}) {
         const int bad = compare(gpu, dev, pairs, c.n_qubits, pop, n);
