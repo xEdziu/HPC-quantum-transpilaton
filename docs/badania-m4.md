@@ -225,7 +225,7 @@ się raz (BFS, `O(n·(n+m))`), pomijalnie. Oznaczenie „pesymistyczny” = gór
 | Router | Czas (pesymistyczny) | Pamięć | Uwagi |
 |--------|----------------------|--------|-------|
 | zachłanny `route` (`K = 0`) | `O(G·D)` | tablice wspólne `O(n² + G)`, na osobnika `O(n)` (`l2p`, `p2l`) | pętla `while dist > 1`: najwyżej `D-1` SWAP-ów na bramkę, każdy `O(1)` dzięki `next_hop` |
-| lookahead `route_lookahead` (`K = k > 0`) | `O(G·D·(n + Δ·k))` | j.w., `O(1)` dodatkowo | na SWAP: przegląd `n` kandydatów (2 odczyty `dist`) i ocena co najwyżej `2Δ` z nich po `k` bramkach |
+| lookahead `route_lookahead` (`K = k > 0`) | `O(G·D·Δ·(1+k))` | j.w. plus tablica sąsiadów `O(n·Δ)`, `O(1)` dodatkowo na osobnika | na SWAP: przegląd co najwyżej `2Δ` sąsiadów z listy posortowanej rosnąco (V3.1; w V3.0 przegląd wszystkich `n` fizycznych kubitów, `O(G·D·(n + Δ·k))`) i ocena każdego po `k` bramkach |
 
 Typowo liczba SWAP-ów na bramkę jest dużo mniejsza od `D-1` (qft_n27, zachłanny: 1751 SWAP-ów na 702 bramki, czyli
 ok. 2,5 na bramkę), więc rzeczywisty czas to ok. `G·2,5` kroków, nie `G·11`. Dodatkowo każdy osobnik kosztuje `O(n)` na
@@ -235,8 +235,8 @@ wczytanie permutacji do `l2p`/`p2l`.
 
 | Model | Zachłanny | Lookahead | Praca |
 |-------|-----------|-----------|-------|
-| RAM (1 procesor) | `O(P·G·D)` | `O(P·G·D·(n + Δk))` | = czas |
-| PRAM (CREW, `P` procesorów, jeden na osobnika) | `O(G·D)` | `O(G·D·(n + Δk))` | `O(P·G·D)` – praca optymalna |
+| RAM (1 procesor) | `O(P·G·D)` | `O(P·G·D·Δ·(1+k))` | = czas |
+| PRAM (CREW, `P` procesorów, jeden na osobnika) | `O(G·D)` | `O(G·D·Δ·(1+k))` | `O(P·G·D)` – praca optymalna |
 
 Osobniki są niezależne: brak komunikacji i zapisów do wspólnych komórek; tablice `dist`, `next_hop`, `pairs` są
 tylko czytane współbieżnie (stąd CREW). Do tego dochodzi `O(P·n)` na przesłanie populacji do GPU (host -> device).
@@ -285,7 +285,7 @@ brak bariery między generacjami.
 
 ### 4.5 Cały przebieg i pamięć
 
-Czas całego przebiegu (RAM, jedna wyspa): `O(g·(P·G·D + P·n + P·log e))`, z lookahead `O(g·(P·G·D·(n+Δk) + P·n))`.
+Czas całego przebiegu (RAM, jedna wyspa): `O(g·(P·G·D + P·n + P·log e))`, z lookahead `O(g·(P·G·D·Δ·(1+k) + P·n))`.
 Człon oceny dominuje, gdy `G·D` jest duże względem `n` (qft_n27: `G·D` rzędu `10³–10⁴` względem `n = 27`). W modelu
 wyspowym z `R` wyspami o populacjach `P_r` czas na generację wyznacza najwolniejsza wyspa (maks. po `r` z
 `O(P_r·G·D / W_r + P_r·n / T_r)`); wyspy nie czekają na siebie, więc szybsza wyspa robi więcej generacji (stąd
@@ -296,15 +296,16 @@ Pamięć:
 | Gdzie | Ile | Dla qft_n27 (`G = 702`, `n = 27`) |
 |-------|-----|-----------------------------------|
 | host (wyspa) | `2·P·n` (populacja rodziców i dzieci) `+ 8·P` (`fit`, `order`) `+ O(R·n)` bufory migrantów | `P = 65536`: 3,5 MB + 0,5 MB |
-| GPU, pamięć globalna | `P·n + 4·P + 2·n² + 2·G` bajtów (`d_pop_`, `d_out_`, `dist`+`next_hop`, `pairs`) | `P = 262144`: 8,1 MB |
-| GPU, pamięć współdzielona na blok | `state_offset + 2·n·kRow`, `state_offset = (2·n² + 2·G + 3) & ~3`, `kRow = 256 + 4` | `2864 + 14040 = 16904 B` (ok. 16,5 KiB) |
+| GPU, pamięć globalna | `P·n + 4·P + 2·n² + n·Δ + 2·G` bajtów (`d_pop_`, `d_out_`, `dist`+`next_hop`, tablica sąsiadów, `pairs`) | `P = 262144`: 8,1 MB |
+| GPU, pamięć współdzielona na blok | `state_offset + 2·n·kRow`, `state_offset = (2·n² + n·Δ + 2·G + 3) & ~3`, `kRow = 256 + 4` | V3.1: `2944 + 14040 = 16984 B` (ok. 16,6 KiB); V3.0 bez tablicy sąsiadów: 16 904 B |
 
-Pamięć współdzielona rośnie jak `O(n² + G + B·n)` (`B = 256` – rozmiar bloku) i ma twardy limit 48 KiB: dla `n = 27`
-dopuszcza `G` do ok. 16 800 bramek (`(49152 − 1458 − 14040)/2`); większe obwody wymagałyby innego rozwiązania. Ta pamięć
+Pamięć współdzielona rośnie jak `O(n² + n·Δ + G + B·n)` (`B = 256` – rozmiar bloku) i ma twardy limit 48 KiB: dla `n = 27`
+dopuszcza `G` do ok. 16 780 bramek (`(49152 − 1458 − 81 − 14040)/2`); większe obwody wymagałyby innego rozwiązania. Ta pamięć
 na blok ogranicza też liczbę rezydentnych bloków na SM, czyli `W` z 4.2.
 
-**Kontrola wzoru `gpu_alloc_bytes` względem pomiaru** (`P·n + 2G + 2n² + 4P`; `n = 27`, bo każda instancja leży na
-Falcon27):
+**Kontrola wzoru `gpu_alloc_bytes` względem pomiaru** (`P·n + 2G + 2n² + 4P`, od V3.1 dodatkowo `+ n·Δ = 81` B na
+tablicę sąsiadów; `n = 27`, bo każda instancja leży na Falcon27). Poniższe zmierzone wartości pochodzą z V3.0, więc w V3.1
+oczekujemy każdej o 81 B większej (`8 128 267` i `510 847`), do potwierdzenia po pomiarze:
 
 - qft_n12 (`G = 132`), `P = 262144`: `262144·27 = 7 077 888`; `4·262144 = 1 048 576`; `2G = 264`; `2·729 = 1458`; razem
   `8 128 186` B – zgodne ze zmierzonym `gpu_alloc_bytes = 8128186` (smoke test).
@@ -314,13 +315,98 @@ Falcon27):
 
 - **Faza `size`** (stałe `K`, stała `P`): czas oceny na osobnika powinien rosnąć liniowo z `G` – nachylenie prostej
   w skali log-log ok. 1 (typowo nieco mniej, bo SWAP-ów na bramkę nie jest stała); stosunek kosztu `K > 0` do `K = 0`
-  (`lookahead_cost.png`) rośnie z `K`, zgodnie z członem `(n + Δk)`.
+  (`lookahead_cost.png`) rośnie z `K`, zgodnie z członem `(1 + k)` (w V3.0 `(n + Δk)`).
 - **Faza `pop`**: pamięć urządzenia (`gpu_alloc_bytes`) liniowa w `P` z wyrazem wolnym ok. 3 KB; przepustowość
   (`evals_per_s`) rośnie z `P`, a po przekroczeniu liczby rezydentnych wątków `W` nasyca się (czas oceny staje się
   liniowy w `P`).
 - **Faza `threads`**: przyspieszenie `ops_time_s` poniżej liniowego przez sekwencyjny elityzm i statystyki (4.3).
-- **Pamięć współdzielona**: wzór `shared_bytes` sprawdzamy bezpośrednio na instancjach (np. 16 904 B dla qft_n27).
+- **Pamięć współdzielona**: wzór `shared_bytes` sprawdzamy bezpośrednio na instancjach (np. 16 984 B dla qft_n27 w V3.1).
 
-## 5. Wyniki
+## 5. Iteracja V3.0 → V3.1: lista sąsiadów w routerze lookahead
+
+### 5.1 Cel
+
+Skrócić czas kernela z lookahead (`K > 0`) bez zmiany wyniku: V3.1 ma dawać wynik identyczny co do bitu z V3.0
+(te same SWAP-y, zdarzenia i końcowe tablice `l2p`/`p2l`), a `K = 0` nadal ma być równoważny routerowi zachłannemu.
+Kod V3.0 jest zapisany w `results/m4/v3.0/COMMIT.txt`.
+
+### 5.2 Profil (Nsight Compute, RTX 5080, qft_n12, populacja 65536)
+
+Raporty: `results/m4/v3.0/prof/ncu_k0`, `ncu_k4`; zestawienie: `results/prof-v3/ncu_summary.csv`.
+
+| Metryka | zachłanny `K = 0` | lookahead `K = 4` (V3.0) | lookahead `K = 4` (V3.1) |
+|---------|-------------------|--------------------------|--------------------------|
+| czas kernela | 0,20 ms | 4,01 ms (20×) | do uzupełnienia po pomiarze |
+| instrukcje | 39,6 M | 1742,9 M (44×) | do uzupełnienia po pomiarze |
+| aktywne wątki w warpie (z 32) | 18,8 | 4,6 | do uzupełnienia po pomiarze |
+| IPC | 1,36 | 2,76 | do uzupełnienia po pomiarze |
+| rejestry na wątek | 33 | 33 | do uzupełnienia po pomiarze |
+| odczyty ze współdzielonej | 8,3 M | 186,5 M (22×) | do uzupełnienia po pomiarze |
+| pamięć lokalna, DRAM | 0, 1,9 % | 0, 1,2 % | do uzupełnienia po pomiarze |
+| główne przyczyny stalli | short_scoreboard 49 %, mio_throttle 17 %, wait 16 % | short_scoreboard 36 %, wait 30 %, selected 13 % | do uzupełnienia po pomiarze |
+
+### 5.3 Diagnoza
+
+`route_lookahead()` przy każdym SWAP-ie przegląda wszystkie `n_phys` fizycznych kubitów `w` dla obu stron
+(test `dist[p][w] == 1`), zanim oceni co najwyżej `2Δ` kandydatów. Każdy SWAP kosztuje więc `O(n_phys)` rozgałęzionych
+odczytów z pamięci współdzielonej, a wątki w warpie rozchodzą się na `continue` (4,6 z 32 aktywnych wątków). Stąd 44× więcej
+instrukcji i 22× więcej odczytów ze współdzielonej niż w wariancie zachłannym. Pamięć lokalna i DRAM nie są
+problemem (0 i ok. 1 %).
+
+### 5.4 Zmiana
+
+- `Device` dostaje `max_degree` oraz `neighbors` (`n·max_degree` bajtów; wiersz `p` to sąsiedzi `p` rosnąco, dopełnieni
+  `kEmpty`), budowane w jednej funkcji `make_device()`, więc obejmuje też `load_device()` i grafy testowe.
+- `route_lookahead(pairs, n_pairs, l2p, p2l, dist, nbr, max_deg, n_phys, k, on_swap)` iteruje po co najwyżej `Δ`
+  sąsiadach strony zamiast po wszystkich `n_phys`; kolejność kandydatów (A: ruchy `a` rosnąco po `w`, potem B: ruchy `b`)
+  jest ta sama, więc wynik jest identyczny. `route_k` i `count_swaps(..., k)` dostają `nbr` i `max_deg`.
+- Kernel GPU kopiuje tablicę sąsiadów do pamięci współdzielonej obok `dist` i `next_hop` (`n·Δ` bajtów, 81 B dla Falcon27);
+  `shared_bytes()` i `state_offset()` uwzględniają ją, a tablica jest liczona w `gpu_alloc_bytes`.
+- Złożoność na SWAP spada z `O(n + Δ·k)` do `O(Δ·(1+k))`, cały router: `O(G·D·Δ·(1+k))` (sekcja 4).
+
+### 5.5 Oczekiwany efekt (tylko szacunek)
+
+Mniej instrukcji i odczytów ze współdzielonej (pętla po `n = 27` zastąpiona pętlą po `Δ = 3`) oraz mniejsza rozbieżność
+wątków. Nie podajemy liczb przed pomiarem; kolumna V3.1 w tabeli powyżej pozostaje do uzupełnienia.
+
+### 5.6 Weryfikacja
+
+- `test_lookahead_matches_full_scan` (`cpp/tests/test_main.cpp`): lokalna implementacja referencyjna
+  `route_lookahead_scan` (pełny przegląd z V3.0) porównana z nowym routerem dla `K` w {1, 2, 4, 8}, wszystkich instancji
+  i kilku losowych układów: te same SWAP-y, zdarzenia i końcowe tablice.
+- `test_neighbor_lists`: sąsiedzi Falcon27 mają `dist == 1`, są ułożeni rosnąco, ich liczba równa stopniowi, `max_degree == 3`,
+  reszta wiersza to `kEmpty`.
+- Dotychczasowe testy równoważności (`K = 0` ≡ zachłanny) i poprawności przechodzą nową ścieżką; test GPU vs CPU dla
+  `K = 4` (`test_gpu`) potwierdza zgodność kernela z hostem.
+
+### 5.7 Pomiar
+
+Dane V3.0 są zachowane w `results/m4/v3.0/{sweep,plots,prof}` (przemiatanie rozmiaru, populacji i wątków na RTX 5080 oraz
+ncu). V3.1 mierzymy tymi samymi poleceniami:
+
+```powershell
+# przemiatanie na AMG-NORTH (nadpisuje results\m4\sweep\AMG-NORTH; V3.0 jest w results\m4\v3.0)
+.\scripts\sweep-node.ps1 -Phases size,pop
+# profil ncu: z konsoli PowerShell uruchomionej jako administrator (ERR_NVGPUCTRPERM)
+foreach ($k in 0,4) { ncu --set full -k regex:fitness -c 3 -o results\prof-v3\ncu_k$k build\Release\qmap_ga.exe --instance data\instances\qft_n12.qasm --device data\devices\falcon27.json --pop 65536 --generations 3 --seed 1 --lookahead $k }
+```
+
+### 5.8 Obserwacje z przemiatania V3.0 (RTX 5080, populacja 65536, 30 generacji, 3 powtórzenia, wszystkie 234 kroki `ok`)
+
+- **Czas oceny na osobnika** (qft_n27): `K = 0` 0,019 µs, `K = 2` 0,24 µs, `K = 4` 0,33 µs, `K = 8` 0,55 µs,
+  `K = 16` 1,00 µs.
+- **Nachylenie log-log czasu względem liczby CX**: ok. 1,0–1,1 dla `K > 0` (zgodnie z `O(G·...)`); dla `K = 0` tylko 0,24
+  (QAOA) i 0,56 (QFT), bo kernel zachłanny trwa 0,3–1,3 ms i dominuje stały narzut uruchomienia i kopii.
+- **Mediana najlepszego wyniku po 30 generacjach**: qft_n27: `K = 0` 1685, `K = 2` 353, `K = 4` 352, `K = 8` 438,
+  `K = 16` 476; qaoa_n26: 89, 71, 68, 66, 64 (dla `K` = 0, 2, 4, 8, 16).
+- **Wątki** (qft_n12, populacja 262144): przyspieszenie 2,06 / 4,14 / 8,02 / 11,7 / 19,3 dla 2 / 4 / 8 / 16 / 32 wątków;
+  efektywność ok. 1,0 do 8 wątków, 0,73 przy 16 (prawdopodobnie przejście między dwoma 8-rdzeniowymi CCD układu
+  9950X3D) i 0,60 przy 32 (SMT).
+- **Populacja**: przepustowość zachłannego routera osiąga szczyt 61 M ocen/s przy `P = 262144`, potem spada, bo operatory
+  CPU rosną liniowo z `P`; `K = 4` nasyca się przy ok. 20 M/s dla `P = 4M`.
+- **Pamięć**: `gpu_alloc_bytes` zgadza się ze wzorem co do bajta; RSS hosta to ok. 122 MB + 62 B na osobnika (model
+  `2n + 8 = 62 B`).
+
+## 6. Wyniki
 
 TODO.
