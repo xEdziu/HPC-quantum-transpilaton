@@ -305,7 +305,7 @@ na blok ogranicza też liczbę rezydentnych bloków na SM, czyli `W` z 4.2.
 
 **Kontrola wzoru `gpu_alloc_bytes` względem pomiaru** (`P·n + 2G + 2n² + 4P`, od V3.1 dodatkowo `+ n·Δ = 81` B na
 tablicę sąsiadów; `n = 27`, bo każda instancja leży na Falcon27). Poniższe zmierzone wartości pochodzą z V3.0, więc w V3.1
-oczekujemy każdej o 81 B większej (`8 128 267` i `510 847`), do potwierdzenia po pomiarze:
+oczekujemy każdej o 81 B większej (`8 128 267` i `510 847`); potwierdzone pomiarem V3.1 (np. `P = 262144`: 8 128 267 B):
 
 - qft_n12 (`G = 132`), `P = 262144`: `262144·27 = 7 077 888`; `4·262144 = 1 048 576`; `2G = 264`; `2·729 = 1458`; razem
   `8 128 186` B – zgodne ze zmierzonym `gpu_alloc_bytes = 8128186` (smoke test).
@@ -332,18 +332,20 @@ Kod V3.0 jest zapisany w `results/m4/v3.0/COMMIT.txt`.
 
 ### 5.2 Profil (Nsight Compute, RTX 5080, qft_n12, populacja 65536)
 
-Raporty: `results/m4/v3.0/prof/ncu_k0`, `ncu_k4`; zestawienie: `results/prof-v3/ncu_summary.csv`.
+Raporty V3.0: `results/m4/v3.0/prof/ncu_k0`, `ncu_k4` (zestawienie `results/prof-v3/ncu_summary.csv`); raporty V3.1:
+`results/prof-v3/ncu_k0`, `ncu_k4` (zestawienie `results/prof-v3/ncu_summary_v31.csv`). Profil `K = 0` po zmianie: 0,205 ms,
+39,4 M instrukcji, 18,7 aktywnych wątków (bez zmian, zgodnie z oczekiwaniem: ścieżka zachłanna nie korzysta z listy sąsiadów).
 
 | Metryka | zachłanny `K = 0` | lookahead `K = 4` (V3.0) | lookahead `K = 4` (V3.1) |
 |---------|-------------------|--------------------------|--------------------------|
-| czas kernela | 0,20 ms | 4,01 ms (20×) | do uzupełnienia po pomiarze |
-| instrukcje | 39,6 M | 1742,9 M (44×) | do uzupełnienia po pomiarze |
-| aktywne wątki w warpie (z 32) | 18,8 | 4,6 | do uzupełnienia po pomiarze |
-| IPC | 1,36 | 2,76 | do uzupełnienia po pomiarze |
-| rejestry na wątek | 33 | 33 | do uzupełnienia po pomiarze |
-| odczyty ze współdzielonej | 8,3 M | 186,5 M (22×) | do uzupełnienia po pomiarze |
-| pamięć lokalna, DRAM | 0, 1,9 % | 0, 1,2 % | do uzupełnienia po pomiarze |
-| główne przyczyny stalli | short_scoreboard 49 %, mio_throttle 17 %, wait 16 % | short_scoreboard 36 %, wait 30 %, selected 13 % | do uzupełnienia po pomiarze |
+| czas kernela | 0,20 ms | 4,01 ms (20×) | **1,09 ms (5,3×; 3,7× szybciej niż V3.0)** |
+| instrukcje | 39,6 M | 1742,9 M (44×) | **412,7 M (10×; 4,2× mniej niż V3.0)** |
+| aktywne wątki w warpie (z 32) | 18,8 | 4,6 | 6,3 |
+| IPC | 1,36 | 2,76 | 2,56 |
+| rejestry na wątek | 33 | 33 | 32 |
+| odczyty ze współdzielonej | 8,3 M | 186,5 M (22×) | 68,1 M (8×; 2,7× mniej niż V3.0) |
+| pamięć lokalna, DRAM | 0, 1,9 % | 0, 1,2 % | 0, 0,8 % |
+| główne przyczyny stalli | short_scoreboard 49 %, mio_throttle 17 %, wait 16 % | short_scoreboard 36 %, wait 30 %, selected 13 % | short_scoreboard 47 %, wait 24 %, selected 12 % |
 
 ### 5.3 Diagnoza
 
@@ -367,7 +369,7 @@ problemem (0 i ok. 1 %).
 ### 5.5 Oczekiwany efekt (tylko szacunek)
 
 Mniej instrukcji i odczytów ze współdzielonej (pętla po `n = 27` zastąpiona pętlą po `Δ = 3`) oraz mniejsza rozbieżność
-wątków. Nie podajemy liczb przed pomiarem; kolumna V3.1 w tabeli powyżej pozostaje do uzupełnienia.
+wątków. Liczby przed pomiarem nie były podawane; wynik pomiaru w 5.9.
 
 ### 5.6 Weryfikacja
 
@@ -406,6 +408,26 @@ foreach ($k in 0,4) { ncu --set full -k regex:fitness -c 3 -o results\prof-v3\nc
   CPU rosną liniowo z `P`; `K = 4` nasyca się przy ok. 20 M/s dla `P = 4M`.
 - **Pamięć**: `gpu_alloc_bytes` zgadza się ze wzorem co do bajta; RSS hosta to ok. 122 MB + 62 B na osobnika (model
   `2n + 8 = 62 B`).
+
+### 5.9 Wynik V3.1 (RTX 5080, te same polecenia i parametry co 5.8; wszystkie 234 kroki `ok`)
+
+- **Jakość bez zmian, bit w bit**: we wszystkich 234 krokach (te same instancje, `K`, populacje, ziarna) najlepszy wynik
+  V3.1 jest identyczny jak w V3.0 – potwierdza to w praktyce równoważność z testu `test_lookahead_matches_full_scan`.
+- **Kernel** (ncu, qft_n12, `K = 4`): 4,01 → 1,09 ms (3,7×), instrukcje 4,2× mniej, odczyty ze współdzielonej 2,7× mniej,
+  aktywne wątki w warpie 4,6 → 6,3 z 32. Rozbieżność pozostaje główną stratą (różna liczba SWAP-ów na osobnika), ale
+  koszt jednego SWAP-a spadł z `O(n + Δk)` do `O(Δ(1 + k))`.
+- **Przyspieszenie oceny V3.0 → V3.1** (średni czas oceny populacji, przemiatanie `size`, `P = 65536`):
+
+| `K` | 0 | 2 | 4 | 8 | 16 |
+|-----|---|---|---|---|----|
+| zakres po 12 instancjach | 1,05–1,22× | 2,6–4,7× | 2,7–4,1× | 2,6–3,7× | 2,6–3,6× |
+
+  Dla `K = 0` kod się nie zmienił; 5–20 % różnicy to zmienność między sesjami pomiarowymi (inne zegary/obciążenie GPU),
+  co należy traktować jako niepewność pomiaru czasu krótkich kerneli. Podobnie przemiatanie wątków (kod bez zmian) dało
+  efektywność 0,99 / 0,97 / 0,94 / 0,69 / 0,54 zamiast 1,03 / 1,04 / 1,00 / 0,73 / 0,60 – rozrzut rzędu 5–10 % między sesjami.
+- **Przepustowość** (`qft_n12`, przemiatanie `pop`): `K = 4` maksimum 18,4 → 44,4 M ocen/s (`P = 1M`), czyli 2,4×; dla
+  `K = 4` przy `P = 262144` 17,1 → 41,7 M/s. `K = 0`: 61 → 70 M/s (zmienność jak wyżej).
+- **Pamięć GPU**: +81 B (tablica sąsiadów 27 × 3), dokładnie zgodnie ze wzorem.
 
 ## 6. Wyniki
 
