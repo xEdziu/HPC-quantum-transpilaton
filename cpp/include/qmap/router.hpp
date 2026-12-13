@@ -72,21 +72,23 @@ QMAP_HD int lookahead_score(const uint8_t* pairs, int n_pairs, int g, int k, Map
 
 // Lookahead router (V3). Same contract as route() and the same shortest-path walk, but the SWAP
 // that brings gate g = (a, b) one step closer is chosen by looking at the next k gates:
-//   candidates, fixed order: (A) moves of a: every physical w = 0..n_phys-1 with dist[pa][w] == 1
-//   and dist[w][pb] == d-1; then (B) the same for moves of b. A candidate is the SWAP of physical
+//   candidates, fixed order: (A) moves of a: every neighbour w of pa, ascending, with
+//   dist[w][pb] == d-1; then (B) the same for moves of b. A candidate is the SWAP of physical
 //   qubits (p, w) with p = pa (A) or p = pb (B).
+//   nbr is the per-qubit neighbour table of Device (row p: max_deg neighbours of p ascending,
+//   padded with kEmpty), so candidates are enumerated in the same order as a scan of w = 0..n_phys-1.
 //   score = lookahead_score(); the candidate with the strictly smallest score wins, the first on ties.
 // Every SWAP reduces dist(a, b) by exactly 1, so each gate takes dist-1 SWAPs, as in route().
 // With k = 0 all scores are 0 and the first candidate is the lowest-index next hop: the result is
 // identical to route(). In-order execution only (no front layer), integer arithmetic only, so host
 // and device agree bit for bit.
 //
-// Complexity: per gate at most D-1 SWAPs (D = graph diameter, 12 for Falcon27); each SWAP scans
-// n_phys candidates and scores at most 2*Delta of them (Delta = max degree) over k gates, hence
-// O(G * D * (n_phys + Delta * k)) time and O(1) extra memory per individual.
+// Complexity: per gate at most D-1 SWAPs (D = graph diameter, 12 for Falcon27); each SWAP visits
+// the at most 2*Delta neighbours (Delta = max degree) and scores each over k gates, i.e.
+// O(Delta * (1 + k)) per SWAP, hence O(G * D * Delta * (1 + k)) time and O(1) extra memory per individual.
 template <class Map, class OnSwap>
-QMAP_HD int route_lookahead(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist, int n_phys,
-                            int k, OnSwap on_swap) {
+QMAP_HD int route_lookahead(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist,
+                            const uint8_t* nbr, int max_deg, int n_phys, int k, OnSwap on_swap) {
     int count = 0;
     for (int g = 0; g < n_pairs; ++g) {
         const int a = pairs[2 * g];
@@ -100,8 +102,10 @@ QMAP_HD int route_lookahead(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l,
             for (int side = 0; side < 2; ++side) {
                 const int p = side == 0 ? pa : pb;  // physical qubit that moves
                 const int q = side == 0 ? pb : pa;  // the other endpoint
-                for (int w = 0; w < n_phys; ++w) {
-                    if (dist[p * n_phys + w] != 1 || dist[w * n_phys + q] != d - 1) continue;
+                for (int i = 0; i < max_deg; ++i) {
+                    const int w = nbr[p * max_deg + i];
+                    if (w == kEmpty) break;
+                    if (dist[w * n_phys + q] != d - 1) continue;
                     const int s = lookahead_score(pairs, n_pairs, g, k, l2p, dist, n_phys, p, w);
                     if (best_score < 0 || s < best_score) {
                         best_score = s;
@@ -122,9 +126,9 @@ QMAP_HD int route_lookahead(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l,
 // k == 0: greedy route() (V1/V2 behaviour); k > 0: route_lookahead() with depth k.
 template <class Map, class OnSwap>
 QMAP_HD int route_k(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist,
-                    const uint8_t* next_hop, int n_phys, int k, OnSwap on_swap) {
+                    const uint8_t* next_hop, const uint8_t* nbr, int max_deg, int n_phys, int k, OnSwap on_swap) {
     if (k <= 0) return route(pairs, n_pairs, l2p, p2l, dist, next_hop, n_phys, on_swap);
-    return route_lookahead(pairs, n_pairs, l2p, p2l, dist, n_phys, k, on_swap);
+    return route_lookahead(pairs, n_pairs, l2p, p2l, dist, nbr, max_deg, n_phys, k, on_swap);
 }
 
 struct NoSwapCallback {
@@ -140,8 +144,8 @@ QMAP_HD int count_swaps(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, con
 // Same with lookahead depth k (0 = greedy).
 template <class Map>
 QMAP_HD int count_swaps(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist,
-                        const uint8_t* next_hop, int n_phys, int k) {
-    return route_k(pairs, n_pairs, l2p, p2l, dist, next_hop, n_phys, k, NoSwapCallback{});
+                        const uint8_t* next_hop, const uint8_t* nbr, int max_deg, int n_phys, int k) {
+    return route_k(pairs, n_pairs, l2p, p2l, dist, next_hop, nbr, max_deg, n_phys, k, NoSwapCallback{});
 }
 
 }  // namespace qmap

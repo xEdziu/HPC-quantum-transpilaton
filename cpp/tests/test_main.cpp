@@ -81,6 +81,35 @@ static void test_next_hop_tie_break() {
 
 static std::string data_path(const std::string& rel) { return (fs::path(QMAP_DATA_DIR) / rel).string(); }
 
+static void test_neighbor_lists() {
+    const Device d = load_device(data_path("devices/falcon27.json"));
+    const size_t n = static_cast<size_t>(d.n_phys);
+    const size_t deg = static_cast<size_t>(d.max_degree);
+    CHECK(d.max_degree == 3);
+    CHECK(d.neighbors.size() == n * deg);
+    for (size_t u = 0; u < n; ++u) {
+        size_t count = 0;
+        for (size_t v = 0; v < n; ++v) count += d.dist[u * n + v] == 1;
+        size_t listed = 0;
+        for (size_t i = 0; i < deg; ++i) {
+            const uint8_t w = d.neighbors[u * deg + i];
+            if (w == kEmpty) {
+                // padding: nothing but padding after the last neighbour
+                for (size_t j = i; j < deg; ++j) CHECK(d.neighbors[u * deg + j] == kEmpty);
+                break;
+            }
+            CHECK(d.dist[u * n + w] == 1);
+            if (i > 0) CHECK(d.neighbors[u * deg + i - 1] < w);
+            ++listed;
+        }
+        CHECK(listed == count);
+    }
+    // Line graph 0-1-2-3: degrees 1, 2, 2, 1.
+    const Device l = line4();
+    CHECK(l.max_degree == 2);
+    CHECK(l.neighbors == (std::vector<uint8_t>{1, kEmpty, 0, 2, 1, 3, 2, kEmpty}));
+}
+
 static void test_falcon_tables() {
     const Device d = load_device(data_path("devices/falcon27.json"));
     const size_t n = static_cast<size_t>(d.n_phys);
@@ -192,14 +221,56 @@ static void random_tables(const Device& d, int n_logical, std::mt19937& rng, std
     for (int i = 0; i < n_logical; ++i) p2l[l2p[static_cast<size_t>(i)]] = static_cast<uint8_t>(i);
 }
 
-// k < 0: greedy route(); k >= 0: route_lookahead() called directly.
+// Test-local V3.0 reference: the full-scan candidate loop over w = 0..n_phys-1 that route_lookahead() replaced
+// with neighbour lists. The new router must match it bit for bit.
+template <class Map, class OnSwap>
+static int route_lookahead_scan(const uint8_t* pairs, int n_pairs, Map l2p, Map p2l, const uint8_t* dist, int n_phys,
+                                int k, OnSwap on_swap) {
+    int count = 0;
+    for (int g = 0; g < n_pairs; ++g) {
+        const int a = pairs[2 * g];
+        const int b = pairs[2 * g + 1];
+        for (;;) {
+            const int pa = l2p[a];
+            const int pb = l2p[b];
+            const int d = dist[pa * n_phys + pb];
+            if (d <= 1) break;
+            int best_score = -1, best_p = 0, best_w = 0;
+            for (int side = 0; side < 2; ++side) {
+                const int p = side == 0 ? pa : pb;
+                const int q = side == 0 ? pb : pa;
+                for (int w = 0; w < n_phys; ++w) {
+                    if (dist[p * n_phys + w] != 1 || dist[w * n_phys + q] != d - 1) continue;
+                    const int s = lookahead_score(pairs, n_pairs, g, k, l2p, dist, n_phys, p, w);
+                    if (best_score < 0 || s < best_score) {
+                        best_score = s;
+                        best_p = p;
+                        best_w = w;
+                    }
+                }
+            }
+            if (best_score < 0) break;
+            swap_physical(l2p, p2l, best_p, best_w);
+            on_swap(g, best_p, best_w);
+            ++count;
+        }
+    }
+    return count;
+}
+
+// k < 0: greedy route(); k >= 0: route_lookahead() called directly; scan: the V3.0 reference instead.
 static RouteTrace trace_route(const Device& d, const std::vector<uint8_t>& pairs, std::vector<uint8_t> l2p,
-                              std::vector<uint8_t> p2l, int k) {
+                              std::vector<uint8_t> p2l, int k, bool scan = false) {
     RouteTrace t;
     const int n_pairs = static_cast<int>(pairs.size() / 2);
     const auto record = [&t](int g, int a, int b) { t.events.push_back({g, a, b}); };
-    t.swaps = k < 0 ? route(pairs.data(), n_pairs, l2p.data(), p2l.data(), d.dist.data(), d.next_hop.data(), d.n_phys, record)
-                    : route_lookahead(pairs.data(), n_pairs, l2p.data(), p2l.data(), d.dist.data(), d.n_phys, k, record);
+    if (k < 0)
+        t.swaps = route(pairs.data(), n_pairs, l2p.data(), p2l.data(), d.dist.data(), d.next_hop.data(), d.n_phys, record);
+    else if (scan)
+        t.swaps = route_lookahead_scan(pairs.data(), n_pairs, l2p.data(), p2l.data(), d.dist.data(), d.n_phys, k, record);
+    else
+        t.swaps = route_lookahead(pairs.data(), n_pairs, l2p.data(), p2l.data(), d.dist.data(), d.neighbors.data(),
+                                  d.max_degree, d.n_phys, k, record);
     t.l2p = l2p;
     t.p2l = p2l;
     return t;
@@ -242,7 +313,7 @@ static void test_lookahead_valid_and_deterministic() {
                 // Dispatcher with k > 0; it routes in place, so give it copies and keep the initial mapping.
                 std::vector<uint8_t> l2p_copy = l2p, p2l_copy = p2l;
                 CHECK(t.swaps == count_swaps(pairs.data(), n_pairs, l2p_copy.data(), p2l_copy.data(), d.dist.data(),
-                                             d.next_hop.data(), d.n_phys, k));
+                                             d.next_hop.data(), d.neighbors.data(), d.max_degree, d.n_phys, k));
 
                 // Replay the recorded SWAPs on the initial mapping: each is on a coupler, and every gate's
                 // endpoints are adjacent when its turn comes.
@@ -263,6 +334,27 @@ static void test_lookahead_valid_and_deterministic() {
     }
 }
 
+// V3.1 neighbour lists must give exactly the V3.0 full-scan result: same SWAPs, same events, same final tables.
+static void test_lookahead_matches_full_scan() {
+    const Device d = load_device(data_path("devices/falcon27.json"));
+    std::mt19937 rng(31);
+    for (const int k : {1, 2, 4, 8}) {
+        for (const auto& f : instance_files()) {
+            const Circuit c = parse_qasm_file(f.string());
+            const std::vector<uint8_t> pairs = two_qubit_pairs(c);
+            for (int rep = 0; rep < 3; ++rep) {
+                std::vector<uint8_t> l2p, p2l;
+                random_tables(d, c.n_qubits, rng, l2p, p2l);
+                const RouteTrace ref = trace_route(d, pairs, l2p, p2l, k, true);
+                const RouteTrace now = trace_route(d, pairs, l2p, p2l, k);
+                CHECK(ref.swaps == now.swaps);
+                CHECK(ref.events == now.events);
+                CHECK(ref.l2p == now.l2p && ref.p2l == now.p2l);
+            }
+        }
+    }
+}
+
 static void test_peak_rss() { CHECK(peak_rss_bytes() > 0); }
 
 int main() {
@@ -271,11 +363,13 @@ int main() {
         void (*fn)();
     } cases[] = {{"line_graph", test_line_graph},
                  {"next_hop_tie_break", test_next_hop_tie_break},
+                 {"neighbor_lists", test_neighbor_lists},
                  {"falcon_tables", test_falcon_tables},
                  {"parse_instances", test_parse_instances},
                  {"route_instances", test_route_instances},
                  {"lookahead_k0_equals_greedy", test_lookahead_k0_equals_greedy},
                  {"lookahead_valid_and_deterministic", test_lookahead_valid_and_deterministic},
+                 {"lookahead_matches_full_scan", test_lookahead_matches_full_scan},
                  {"peak_rss", test_peak_rss}};
     for (const auto& c : cases) {
         const int before = g_failures;

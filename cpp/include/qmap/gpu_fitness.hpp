@@ -1,5 +1,5 @@
 #pragma once
-// Batched GPU fitness: one thread per individual. V2: the device tables, the pair list and each
+// Batched GPU fitness: one thread per individual. V2: the device tables (incl. the neighbour table), the pair list and each
 // thread's mapping live in shared memory (V0/V1: global and local memory). Copies are still
 // synchronous and pageable on every evaluate(). Plain C++ header: no CUDA includes.
 #include <cstdint>
@@ -11,8 +11,8 @@ namespace qmap {
 
 class GpuFitness {
 public:
-    // pairs: flat (a, b) logical pairs as returned by two_qubit_pairs(). Uploads pairs, dist and
-    // next_hop once; allocates device buffers for up to max_pop individuals.
+    // pairs: flat (a, b) logical pairs as returned by two_qubit_pairs(). Uploads pairs, dist,
+    // next_hop and the neighbour table once; allocates device buffers for up to max_pop individuals.
     // lookahead: router depth k (0 = greedy route(), k > 0 = route_lookahead(), see router.hpp).
     // Throws std::runtime_error on CUDA errors, n_phys > 32 or a pair list too long for shared memory.
     GpuFitness(const Device& dev, const std::vector<uint8_t>& pairs, int n_logical, int max_pop, int lookahead = 0);
@@ -31,13 +31,14 @@ public:
     size_t device_mem_total_bytes() const { return mem_total_bytes_; }
 
 private:
-    int n_phys_, n_logical_, n_pairs_, max_pop_, lookahead_;
+    int n_phys_, n_logical_, max_degree_, n_pairs_, max_pop_, lookahead_;
     size_t smem_bytes_ = 0;
     size_t alloc_bytes_ = 0, mem_used_bytes_ = 0, mem_total_bytes_ = 0;
     uint8_t* d_pop_ = nullptr;
     uint8_t* d_pairs_ = nullptr;
     uint8_t* d_dist_ = nullptr;
     uint8_t* d_next_hop_ = nullptr;
+    uint8_t* d_neighbors_ = nullptr;
     int* d_out_ = nullptr;
 };
 

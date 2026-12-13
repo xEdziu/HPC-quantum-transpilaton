@@ -36,7 +36,8 @@ RoutedCircuit route_circuit(const Device& dev, const Circuit& circuit, const std
     // The router mutates l2p/p2l; keep the initial mapping for the replay below.
     std::vector<uint8_t> cur_l2p = l2p;
     const int swaps = route_k(pairs.data(), n_pairs, l2p.data(), p2l.data(), dev.dist.data(), dev.next_hop.data(),
-                              n_phys, lookahead, [&events](int g, int a, int b) { events.push_back({g, a, b}); });
+                              dev.neighbors.data(), dev.max_degree, n_phys, lookahead,
+                              [&events](int g, int a, int b) { events.push_back({g, a, b}); });
 
     RoutedCircuit out;
     out.initial = initial;
