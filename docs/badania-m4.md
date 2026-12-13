@@ -18,7 +18,7 @@ zagrożenia: [protokol-eksperymentow.md](protokol-eksperymentow.md).
 
 ## 2. Metodyka
 
-- **Stała liczba generacji.** Przemiatania (B1–B3) kończą się po `--generations 20` (limit czasu `--max-time 120` na
+- **Stała liczba generacji.** Przemiatania (B1–B3) kończą się po `--generations 30` (limit czasu `--max-time 120` na
   krok); `--generations` podajemy zawsze jawnie (domyślnie `qmap_ga` robi 1000). Każdy krok to osobny proces `qmap_ga`
   (jedna wyspa, bez `mpiexec`).
 - **Generacja 0 odrzucona.** Zawiera rozgrzewkę CUDA; średnie `gen_time_s`, `eval_time_s`, `ops_time_s` liczymy z
@@ -43,7 +43,7 @@ zagrożenia: [protokol-eksperymentow.md](protokol-eksperymentow.md).
 
 | Faza | Instancje | `K` | Populacja | Wątki | Kroków (3 powt.) |
 |------|-----------|-----|-----------|-------|------------------|
-| `size` | wszystkie 12 | 0, 2, 4, 8, 16 | 16384 | domyślnie | 180 |
+| `size` | wszystkie 12 | 0, 2, 4, 8, 16 | 65536 | domyślnie | 180 |
 | `pop` | `qft_n12` | 0, 4 | 4096 … 4194304 (×4) | domyślnie | 36 |
 | `threads` | `qft_n12` | 0 | 262144 | 1, 2, 4, 8, 16, 0 | 18 |
 
