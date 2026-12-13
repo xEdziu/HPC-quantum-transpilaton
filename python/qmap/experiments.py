@@ -165,12 +165,20 @@ def cmd_pilot(a):
         print(r)
 
 
+RESOURCE_KEYS = ["time_s", "lookahead", "peak_rss_bytes", "gpu_alloc_bytes", "migration_bytes_sent",
+                 "migration_bytes_received"]
+
+
+def _num(v):
+    return math.nan if v is None else v
+
+
 def load_runs(runs_dir, targets=None):
     """One row per (run, eps); throughput = sum over ranks of mean evals_per_s, if all rank CSVs exist.
 
     <config>/<instance>/rep<k> (multi-target run): one row per eps of the instance, TTT taken from
     ttt_by_target via targets = read_targets(targets.csv). <config>/<instance>/<tag>/rep<k> (explicit target):
-    one row, tag as the eps column, TTT = ttt_s."""
+    one row, tag as the eps column, TTT = ttt_s. RESOURCE_KEYS of summary.json are carried along (NaN if absent)."""
     rows = []
     for sp in sorted(Path(runs_dir).rglob("summary.json")):
         rel = sp.parent.relative_to(runs_dir).parts
@@ -182,6 +190,7 @@ def load_runs(runs_dir, targets=None):
         vp = sp.parent / "validate.json"
         common = {"config": rel[0], "instance": rel[1], "rep": int(rel[-1][3:]), "dir": str(sp.parent),
                   "best": s["best"], "n_ranks": s["n_ranks"], "throughput": thr,
+                  **{k: _num(s.get(k)) for k in RESOURCE_KEYS},  # absent in runs of older binaries -> NaN
                   "valid": json.loads(vp.read_text(encoding="utf-8"))["valid"] if vp.exists() else None}
         if len(rel) == 4:
             rows.append({**common, "eps": rel[2], "target": s["target"],
@@ -248,6 +257,17 @@ def quality_table(df, sabre_csv):
     return out
 
 
+def resource_table(df):
+    """Per (config, instance): mean memory and migration traffic [bytes/s of run time] of the runs that report them."""
+    runs = df.drop_duplicates("dir").copy()  # a multi-target run has one row per eps
+    for d in ("sent", "received"):
+        runs[f"migration_{d}_bytes_per_s"] = runs[f"migration_bytes_{d}"] / runs["time_s"]
+    cols = ["peak_rss_bytes", "gpu_alloc_bytes", "migration_sent_bytes_per_s", "migration_received_bytes_per_s"]
+    out = runs.groupby(["config", "instance"])[cols].mean().reset_index()
+    out.insert(2, "n", runs.groupby(["config", "instance"]).size().to_numpy())
+    return out
+
+
 def cmd_aggregate(a):
     df = load_runs(a.runs, read_targets(a.targets) if Path(a.targets).exists() else None)
     if df.empty:
@@ -257,6 +277,10 @@ def cmd_aggregate(a):
     agg = aggregate_runs(df, a.baseline_config)
     agg.to_csv(out / "aggregate.csv", index=False, lineterminator="\n")
     print(agg.to_string(index=False))
+    res = resource_table(df)
+    if res.iloc[:, 3:].notna().any(axis=None):  # runs of older binaries carry no resource fields
+        res.to_csv(out / "resources.csv", index=False, lineterminator="\n")
+        print(res.to_string(index=False))
     if Path(a.sabre).exists():
         q = quality_table(df, a.sabre)
         q.to_csv(out / "quality.csv", index=False, lineterminator="\n")
@@ -401,6 +425,27 @@ def parse_nvsmi(path):
         "reasons": raw[reasons].astype(str).str.strip()}).dropna(subset=["time"])
 
 
+NVSMI_TIME = "%Y/%m/%d %H:%M:%S.%f"  # timestamps of nvidia-smi and of the sweep/bench CSVs
+
+
+def plot_nvsmi(d, path, spans=(), title=None):
+    """SM clock, temperature, power and utilisation over time (parse_nvsmi frame); spans = [(t0, t1)] shaded."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(4, 1, sharex=True, figsize=(8, 7))
+    for ax, col, label in zip(axes, ["clock_sm", "temp", "power", "util"],
+                              ["SM clock [MHz]", "temperature [C]", "power [W]", "utilisation [%]"]):
+        ax.plot(d["time"], d[col], lw=0.8)
+        ax.set_ylabel(label)
+        for t0, t1 in spans:
+            ax.axvspan(t0, t1, color="orange", alpha=0.15)
+    if title:
+        axes[0].set_title(title, fontsize=9)
+    fig.autofmt_xdate()
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 def cmd_bench_plot(a):
     """Plots of the node benchmarks (bench-node.ps1) and of the MPI ping-pong (qmap_mpi_bench)."""
     import matplotlib
@@ -423,25 +468,16 @@ def cmd_bench_plot(a):
     for f in sorted(bench.glob("nvsmi_*.csv")):  # clocks, temperature, power, utilisation; sustained run shaded
         host = f.stem.split("_", 1)[1]
         d = parse_nvsmi(f)
-        fig, axes = plt.subplots(4, 1, sharex=True, figsize=(8, 7))
-        for ax, col, label in zip(axes, ["clock_sm", "temp", "power", "util"],
-                                  ["SM clock [MHz]", "temperature [C]", "power [W]", "utilisation [%]"]):
-            ax.plot(d["time"], d[col], lw=0.8)
-            ax.set_ylabel(label)
+        span = None
         sw = bench / f"bench_{host}_sweep.csv"
         if sw.exists():
             s = pd.read_csv(sw)
             s = s[s["phase"] == "sustain"]
             if len(s):
-                t0 = pd.to_datetime(s["start"].iloc[0], format="%Y/%m/%d %H:%M:%S.%f")
-                t1 = pd.to_datetime(s["end"].iloc[0], format="%Y/%m/%d %H:%M:%S.%f")
-                for ax in axes:
-                    ax.axvspan(t0, t1, color="orange", alpha=0.15)
-                axes[0].set_title(f"{host}: sustained run shaded; throttle reasons seen: "
-                                  f"{sorted(set(d[(d['time'] >= t0) & (d['time'] <= t1)]['reasons']))}", fontsize=9)
-        fig.autofmt_xdate()
-        fig.savefig(out / f"bench_nvsmi_{host}.png", dpi=150, bbox_inches="tight")
-        plt.close(fig)
+                span = tuple(pd.to_datetime(s[c].iloc[0], format=NVSMI_TIME) for c in ("start", "end"))
+        plot_nvsmi(d, out / f"bench_nvsmi_{host}.png", [span] if span else [],
+                   f"{host}: sustained run shaded; throttle reasons seen: "
+                   f"{sorted(set(d[(d['time'] >= span[0]) & (d['time'] <= span[1])]['reasons']))}" if span else None)
     pp = bench / "mpi_pingpong.csv"
     if pp.exists():
         d = pd.read_csv(pp)
@@ -721,6 +757,177 @@ def cmd_prof_plot(a):
           + (", prof_3hosts.png" if ranks else "") + ("" if nc is None else ", prof_ncu.csv/.png"))
 
 
+SWEEP_KEYS = ["host", "phase", "instance", "cx", "lookahead", "pop", "threads"]
+SWEEP_METRICS = ["mean_gen_time_s", "mean_eval_time_s", "mean_ops_time_s", "evals_per_s", "peak_rss_bytes",
+                 "gpu_alloc_bytes"]
+
+
+def load_sweep(sweep_dir):
+    """All <sweep_dir>/<host>/sweep.csv (sweep-node.ps1), only measured steps (status ok or slow)."""
+    frames = [pd.read_csv(f) for f in sorted(Path(sweep_dir).glob("*/sweep.csv"))]
+    if not frames:
+        return pd.DataFrame()
+    df = pd.concat(frames, ignore_index=True)
+    return df[df["status"].isin(["ok", "slow"])].reset_index(drop=True)
+
+
+def aggregate_sweep(df):
+    """Mean and standard deviation over the reps of every configuration (std is NaN for a single rep)."""
+    g = df.groupby(SWEEP_KEYS)
+    out = g[SWEEP_METRICS].mean()
+    for m, v in g[SWEEP_METRICS].std().items():
+        out[f"{m}_std"] = v
+    out.insert(0, "reps", g.size())
+    return out.reset_index()
+
+
+def threads_table(agg, logical):
+    """Threads phase: ops-time speedup relative to threads=1 and efficiency; logical = {host: logical cores}.
+
+    threads 0 (qmap_ga default) means all logical cores of the host (node.json cpu_threads)."""
+    rows = []
+    for host, g in agg[agg["phase"] == "threads"].groupby("host"):
+        g = g.assign(effective_threads=[t if t > 0 else logical.get(host, math.nan) for t in g["threads"]])
+        g = g.sort_values("effective_threads")
+        base = g.loc[g["threads"] == 1, "mean_ops_time_s"]
+        if base.empty:
+            continue
+        g = g.assign(speedup=base.iloc[0] / g["mean_ops_time_s"])
+        g["efficiency"] = g["speedup"] / g["effective_threads"]
+        rows.append(g[["host", "threads", "effective_threads", "mean_ops_time_s", "mean_ops_time_s_std", "speedup",
+                       "efficiency"]])
+    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+
+
+def _logical_cores(sweep_dir):
+    out = {}
+    for f in Path(sweep_dir).glob("*/node.json"):
+        out[f.parent.name] = json.loads(f.read_text(encoding="utf-8-sig")).get("cpu_threads")
+    return out
+
+
+def _host_axes(plt, hosts, rows=1, **kw):
+    return plt.subplots(rows, len(hosts), figsize=(5 * len(hosts), 3.8 * rows), squeeze=False, **kw)
+
+
+def _lines(ax, g, x, y, by="lookahead", label="k={}"):
+    for k, d in g.groupby(by):
+        d = d.sort_values(x)
+        ax.plot(d[x], d[y], "o-", ms=3, label=label.format(int(k)))
+
+
+def cmd_sweep_plot(a):
+    """Figures and tables of the milestone-4 node sweeps (scripts/sweep-node.ps1, docs/badania-m4.md)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    sweep, out = Path(a.sweep), Path(a.out)
+    df = load_sweep(sweep)
+    if df.empty:
+        raise SystemExit(f"sweep-plot: no */sweep.csv with measured steps under {sweep}")
+    out.mkdir(parents=True, exist_ok=True)
+    agg = aggregate_sweep(df)
+    agg.to_csv(out / "sweep_agg.csv", index=False, lineterminator="\n")
+    hosts = sorted(set(agg["host"]))
+
+    size = agg[agg["phase"] == "size"]
+    if len(size):
+        fig, axes = _host_axes(plt, hosts, sharey=True)
+        for ax, host in zip(axes[0], hosts):
+            g = size[size["host"] == host].assign(us=lambda d: d["mean_eval_time_s"] / d["pop"] * 1e6)
+            _lines(ax, g, "cx", "us")
+            ax.set(xscale="log", yscale="log", xlabel="2-qubit gates (cx)", title=host)
+        axes[0][0].set_ylabel("evaluation time per individual [us]")
+        axes[0][0].legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(out / "size_eval_time.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+        fig, axes = _host_axes(plt, hosts, sharey=True)  # generation time of the greedy router: evaluation vs GA operators
+        for ax, host in zip(axes[0], hosts):
+            g = size[(size["host"] == host) & (size["lookahead"] == 0)].sort_values("cx")
+            x = np.arange(len(g))
+            other = (g["mean_gen_time_s"] - g["mean_eval_time_s"] - g["mean_ops_time_s"]).clip(lower=0)
+            ax.bar(x, g["mean_eval_time_s"], label="evaluation (GPU)")
+            ax.bar(x, g["mean_ops_time_s"], bottom=g["mean_eval_time_s"], label="GA operators (CPU)")
+            ax.bar(x, other, bottom=g["mean_eval_time_s"] + g["mean_ops_time_s"], label="other")
+            ax.set_xticks(x, g["instance"], rotation=60, fontsize=7)
+            ax.set(title=f"{host}, k=0", ylabel="time per generation [s]")
+        axes[0][0].legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(out / "size_gen_time.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+        base = size[size["lookahead"] == 0].set_index(["host", "instance"])["mean_eval_time_s"]
+        ratio = size[size["lookahead"] > 0].copy()
+        ratio["eval_ratio"] = [t / base.get((h, i), math.nan) for h, i, t in
+                               zip(ratio["host"], ratio["instance"], ratio["mean_eval_time_s"])]
+        if len(ratio):
+            fig, axes = _host_axes(plt, hosts, sharey=True)
+            for ax, host in zip(axes[0], hosts):
+                _lines(ax, ratio[ratio["host"] == host], "cx", "eval_ratio")
+                ax.axhline(1, color="gray", lw=0.6)
+                ax.set(xscale="log", yscale="log", xlabel="2-qubit gates (cx)", title=host)
+            axes[0][0].set_ylabel("evaluation time, k / k=0")
+            axes[0][0].legend(fontsize=8)
+            fig.tight_layout()
+            fig.savefig(out / "lookahead_cost.png", dpi=150, bbox_inches="tight")
+            plt.close(fig)
+
+    pop = agg[agg["phase"] == "pop"]
+    if len(pop):
+        fig, axes = _host_axes(plt, hosts, sharey=True)
+        for ax, host in zip(axes[0], hosts):
+            _lines(ax, pop[pop["host"] == host], "pop", "evals_per_s")
+            ax.set(xscale="log", xlabel="population size", title=host)
+        axes[0][0].set_ylabel("evaluations / s")
+        axes[0][0].legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(out / "pop_throughput.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+        fig, axes = _host_axes(plt, hosts, rows=2, sharex=True)
+        for j, host in enumerate(hosts):
+            for i, (col, label) in enumerate([("peak_rss_bytes", "peak RSS (host RAM)"),
+                                              ("gpu_alloc_bytes", "GPU allocations")]):
+                g = pop[pop["host"] == host].assign(mib=lambda d: d[col] / 2**20)
+                _lines(axes[i][j], g, "pop", "mib")
+                axes[i][j].set(xscale="log", yscale="log", ylabel=f"{label} [MiB]")
+            axes[0][j].set_title(host)
+            axes[1][j].set_xlabel("population size")
+        axes[0][0].legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(out / "pop_memory.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+    tt = threads_table(agg, _logical_cores(sweep))
+    if len(tt):
+        tt.to_csv(out / "threads_speedup.csv", index=False, lineterminator="\n")
+        print(tt.to_string(index=False))
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.8))
+        for host, g in tt.groupby("host"):
+            a1.plot(g["effective_threads"], g["speedup"], "o-", label=host)
+            a2.plot(g["effective_threads"], g["efficiency"], "o-", label=host)
+        a1.plot(a1.get_xlim(), a1.get_xlim(), color="gray", lw=0.6, ls="--", label="ideal")
+        a1.set(xscale="log", yscale="log", xlabel="threads", ylabel="GA operators speedup vs 1 thread")
+        a2.set(xscale="log", xlabel="threads", ylabel="efficiency (speedup / threads)")
+        a1.legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(out / "threads_speedup.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+    for f in sorted(sweep.glob("*/nvsmi.csv")):  # one figure per host; the phases of the sweep shaded
+        host = f.parent.name
+        d = parse_nvsmi(f)
+        spans = []
+        for _, g in df[df["host"] == host].groupby("phase"):
+            spans.append((pd.to_datetime(g["start"], format=NVSMI_TIME).min(),
+                          pd.to_datetime(g["end"], format=NVSMI_TIME).max()))
+        plot_nvsmi(d, out / f"nvsmi_{host}.png", spans, f"{host}: sweep phases shaded (size, pop, threads)")
+    print(f"written to {out}: sweep_agg.csv and the sweep figures")
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="qmap.experiments", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -779,6 +986,11 @@ def build_parser():
     p.add_argument("--bench", default="results/bench")
     p.add_argument("--out", default="results/plots")
     p.set_defaults(func=cmd_bench_plot)
+
+    p = sub.add_parser("sweep-plot", help="tables and plots of results/m4/sweep (sweep-node.ps1 of every host)")
+    p.add_argument("--sweep", default="results/m4/sweep")
+    p.add_argument("--out", default="results/plots-m4")
+    p.set_defaults(func=cmd_sweep_plot)
 
     p = sub.add_parser("prof-plot", help="figures and tables of the Nsight profile in results/prof")
     p.add_argument("--prof", default="results/prof")
