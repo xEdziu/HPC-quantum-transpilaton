@@ -46,7 +46,7 @@ static int cpu_fitness(const Device& dev, const std::vector<uint8_t>& pairs, int
     std::vector<uint8_t> l2p(genes, genes + n_logical), p2l(static_cast<size_t>(n), kEmpty);
     for (int i = 0; i < n_logical; ++i) p2l[genes[i]] = static_cast<uint8_t>(i);
     return count_swaps(pairs.data(), static_cast<int>(pairs.size() / 2), l2p.data(), p2l.data(), dev.dist.data(),
-                       dev.next_hop.data(), n, k);
+                       dev.next_hop.data(), dev.neighbors.data(), dev.max_degree, n, k);
 }
 
 // Row 0 is the identity, the rest are random permutations.
