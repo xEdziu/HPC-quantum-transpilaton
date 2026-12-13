@@ -467,6 +467,9 @@ def cmd_bench_plot(a):
         plt.close(fig)
     for f in sorted(bench.glob("nvsmi_*.csv")):  # clocks, temperature, power, utilisation; sustained run shaded
         host = f.stem.split("_", 1)[1]
+        if f.stat().st_size == 0:  # nvidia-smi killed before its first buffer flush (short runs)
+            print(f"[warn] {f} is empty, skipped")
+            continue
         d = parse_nvsmi(f)
         span = None
         sw = bench / f"bench_{host}_sweep.csv"
@@ -919,6 +922,9 @@ def cmd_sweep_plot(a):
 
     for f in sorted(sweep.glob("*/nvsmi.csv")):  # one figure per host; the phases of the sweep shaded
         host = f.parent.name
+        if f.stat().st_size == 0:  # nvidia-smi killed before its first buffer flush (short runs)
+            print(f"[warn] {f} is empty, skipped")
+            continue
         d = parse_nvsmi(f)
         spans = []
         for _, g in df[df["host"] == host].groupby("phase"):
