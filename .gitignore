@@ -19,3 +19,10 @@ results/
 # Konfiguracja klastra (nazwy hostow)
 cluster.json
 sprawozdanie_iter1.zip
+
+# Wygenerowane skrypty kampanii i archiwa w korzeniu repozytorium
+/run_*.ps1
+/night_migration*.ps1
+/pilot.ps1
+/quality.ps1
+/*.zip
