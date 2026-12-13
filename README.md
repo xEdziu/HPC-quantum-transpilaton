@@ -104,7 +104,8 @@ Test `qmap_mpi_tests` (3 rangi, CPU, bez GPU) uruchamia `ctest`. Konfiguracja kl
 
 Pełny protokół (parametry, zagrożenia dla ważności): [docs/protokol-eksperymentow.md](docs/protokol-eksperymentow.md);
 profilowanie: [docs/profilowanie.md](docs/profilowanie.md); kampania pomiarowa iteracji I krok po kroku:
-[docs/kampania-iteracja-1.md](docs/kampania-iteracja-1.md). Sekwencja poleceń (z komputera rank 0; `data\cluster.json`
+[docs/kampania-iteracja-1.md](docs/kampania-iteracja-1.md); badania M4 (przemiatania, skalowanie):
+[docs/badania-m4.md](docs/badania-m4.md). Sekwencja poleceń (z komputera rank 0; `data\cluster.json`
 tworzymy z `data\cluster.example.json`):
 
 ```powershell
