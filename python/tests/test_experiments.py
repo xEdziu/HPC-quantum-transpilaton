@@ -281,3 +281,86 @@ def test_prof_plot_outputs(tmp_path):
     bd = pd.read_csv(out / "prof_breakdown.csv")
     assert list(bd["label"]) == ["RTX 5080", "3 hosts, rank 0: RTX 5080"]
     assert bd["ga_operators"].iloc[0] == pytest.approx(6.0)
+
+
+SWEEP_COLS = ("host,phase,instance,cx,lookahead,pop,threads,rep,seed,start,end,generations,best,mean_gen_time_s,"
+              "mean_eval_time_s,mean_ops_time_s,max_eval_time_s,evals_per_s,peak_rss_bytes,gpu_alloc_bytes,status")
+
+
+def _sweep_row(phase, instance, cx, k, pop, threads, rep, eval_s, ops_s, status="ok", t="2026/12/01 10:00:00.000"):
+    gen = eval_s + ops_s
+    return (f"H1,{phase},{instance},{cx},{k},{pop},{threads},{rep},{rep},{t},{t},20,5,{gen},{eval_s},{ops_s},"
+            f"{eval_s},{pop / gen},{pop * 100},{pop * 50},{status}")
+
+
+def _write_sweep(tmp_path):
+    rows = [_sweep_row("size", "qft_n8", 56, 0, 1000, 0, r, e, 0.01) for r, e in [(1, 0.1), (2, 0.3)]]
+    rows += [_sweep_row("size", "qft_n8", 56, 4, 1000, 0, 1, 0.4, 0.01),
+             _sweep_row("size", "qft_n8", 56, 8, 1000, 0, 1, 2.0, 0.01, "slow"),
+             "H1,size,qft_n8,56,16,1000,0,1,1,,,,,,,,,,,,skipped",
+             _sweep_row("size", "qft_n12", 132, 0, 1000, 0, 1, 0.2, 0.02),
+             _sweep_row("size", "qft_n12", 132, 4, 1000, 0, 1, 0.8, 0.02),
+             _sweep_row("pop", "qft_n12", 132, 0, 1000, 0, 1, 0.2, 0.02),
+             _sweep_row("pop", "qft_n12", 132, 0, 4000, 0, 1, 0.5, 0.05)]
+    # ops time 8, 4, 2 s with 1, 2 and 0 (= all 4 logical cores) threads
+    rows += [_sweep_row("threads", "qft_n12", 132, 0, 1000, t, 1, 0.1, o) for t, o in [(1, 8.0), (2, 4.0), (0, 2.0)]]
+    d = tmp_path / "sweep" / "H1"
+    d.mkdir(parents=True)
+    (d / "sweep.csv").write_text(SWEEP_COLS + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    (d / "node.json").write_text(json.dumps({"hostname": "H1", "cpu_threads": 4}), encoding="utf-8")
+    (d / "nvsmi.csv").write_text(
+        "timestamp, temperature.gpu, clocks.current.sm [MHz], power.draw [W], utilization.gpu [%], "
+        "clocks_throttle_reasons.active\n"
+        "2026/12/01 10:00:00.000, 61, 2400 MHz, 250.25 W, 99 %, 0x0\n"
+        "2026/12/01 10:00:00.500, 63, 1800 MHz, 240.00 W, 98 %, 0x0\n", encoding="utf-8")
+    return tmp_path / "sweep"
+
+
+def test_load_and_aggregate_sweep(tmp_path):
+    df = ex.load_sweep(_write_sweep(tmp_path))
+    assert len(df) == 12 and set(df["status"]) == {"ok", "slow"}  # the skipped row is dropped
+    agg = ex.aggregate_sweep(df)
+    one = agg[(agg["phase"] == "size") & (agg["instance"] == "qft_n8") & (agg["lookahead"] == 0)].iloc[0]
+    assert one["reps"] == 2
+    assert one["mean_eval_time_s"] == pytest.approx(0.2)
+    assert one["mean_eval_time_s_std"] == pytest.approx(math.sqrt(0.02))
+    assert one["peak_rss_bytes"] == 100_000 and one["gpu_alloc_bytes"] == 50_000
+    single = agg[(agg["instance"] == "qft_n8") & (agg["lookahead"] == 4)].iloc[0]
+    assert single["reps"] == 1 and math.isnan(single["mean_eval_time_s_std"])
+    assert ex.load_sweep(tmp_path / "missing").empty
+
+
+def test_threads_table(tmp_path):
+    sweep = _write_sweep(tmp_path)
+    tt = ex.threads_table(ex.aggregate_sweep(ex.load_sweep(sweep)), ex._logical_cores(sweep)).set_index("threads")
+    assert tt.loc[0, "effective_threads"] == 4  # threads 0 = all logical cores of node.json
+    assert tt.loc[2, "speedup"] == pytest.approx(2.0) and tt.loc[2, "efficiency"] == pytest.approx(1.0)
+    assert tt.loc[0, "speedup"] == pytest.approx(4.0) and tt.loc[1, "efficiency"] == pytest.approx(1.0)
+
+
+def test_sweep_plot_outputs(tmp_path):
+    sweep = _write_sweep(tmp_path)
+    out = tmp_path / "plots"
+    ex.main(["sweep-plot", "--sweep", str(sweep), "--out", str(out)])
+    for name in ("sweep_agg.csv", "threads_speedup.csv", "size_eval_time.png", "size_gen_time.png",
+                 "lookahead_cost.png", "pop_throughput.png", "pop_memory.png", "threads_speedup.png",
+                 "nvsmi_H1.png"):
+        assert (out / name).exists(), name
+    with pytest.raises(SystemExit):
+        ex.main(["sweep-plot", "--sweep", str(tmp_path / "none"), "--out", str(out)])
+
+
+def test_resource_columns_and_table(tmp_path):
+    for rep, extra in [(1, {"time_s": 10.0, "peak_rss_bytes": 1000, "gpu_alloc_bytes": 500, "lookahead": 4,
+                            "migration_bytes_sent": 200, "migration_bytes_received": 100}), (2, {})]:
+        d = tmp_path / "runs" / "rtx5080" / "qft_n8" / "eps0.10" / f"rep{rep}"
+        d.mkdir(parents=True)
+        (d / "summary.json").write_text(json.dumps(
+            {"best": 10, "ttt_s": 1.0, "target": 11, "n_ranks": 1, "instance": "qft_n8", **extra}), encoding="utf-8")
+        pd.DataFrame({"evals_per_s": [100.0]}).to_csv(d / "run_r0.csv", index=False)
+    df = ex.load_runs(tmp_path / "runs")
+    assert df["peak_rss_bytes"].tolist()[0] == 1000 and math.isnan(df["peak_rss_bytes"].tolist()[1])  # old run: NaN
+    res = ex.resource_table(df).iloc[0]
+    assert res["n"] == 2 and res["peak_rss_bytes"] == 1000
+    assert res["migration_sent_bytes_per_s"] == pytest.approx(20.0)
+    assert res["migration_received_bytes_per_s"] == pytest.approx(10.0)
