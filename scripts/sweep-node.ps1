@@ -44,7 +44,7 @@ New-Item -ItemType Directory -Force (Join-Path $repo $logsDir) | Out-Null
 $phaseList = @($Phases -split '[,\s]+' | Where-Object { $_ })
 
 function Get-TwoQubitGates([string]$name) {
-    # same gate set as qmap.instances.count_2q (cx, cz, cp, rzz, swap), one gate per line in our qasm files
+    # two-qubit gates (cx, cz, cp, rzz, swap), one gate per line in our qasm files (ours contain only cx)
     @(Select-String -Path (Join-Path $repo "data\instances\$name.qasm") -Pattern '^\s*(cx|cz|cp|rzz|swap)\b').Count
 }
 
