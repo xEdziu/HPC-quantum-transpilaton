@@ -8,7 +8,7 @@ param(
     [string]$Cluster = "data\cluster.json",
     [string]$NM = "192.168.66.0/255.255.255.0",
     [string[]]$RemoteHosts = @("192.168.66.2", "192.168.66.222"),
-    [string[]]$Campaigns = @("run_m4_single.ps1", "run_v3_k2.ps1", "run_v3_k4.ps1"),
+    [string[]]$Campaigns = @("run_m4_single.ps1", "run_v3_k0.ps1", "run_v3_k2.ps1", "run_v3_k4.ps1"),
     [switch]$SkipSweep
 )
 
