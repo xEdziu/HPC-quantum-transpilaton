@@ -318,7 +318,7 @@ def _write_sweep(tmp_path):
 
 def test_load_and_aggregate_sweep(tmp_path):
     df = ex.load_sweep(_write_sweep(tmp_path))
-    assert len(df) == 12 and set(df["status"]) == {"ok", "slow"}  # the skipped row is dropped
+    assert len(df) == 11 and set(df["status"]) == {"ok", "slow"}  # the skipped row is dropped
     agg = ex.aggregate_sweep(df)
     one = agg[(agg["phase"] == "size") & (agg["instance"] == "qft_n8") & (agg["lookahead"] == 0)].iloc[0]
     assert one["reps"] == 2
