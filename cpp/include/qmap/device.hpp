@@ -14,6 +14,10 @@ struct Device {
     // next_hop[u*n+v]: lowest-index neighbor w of u with dist[w][v] == dist[u][v]-1;
     // next_hop[u*n+u] == u.
     std::vector<uint8_t> next_hop;
+    // neighbors[u*max_degree + i]: i-th neighbor of u in ascending order; rows are padded with
+    // 0xFF (kEmpty in router.hpp) after the last neighbor. max_degree is the largest vertex degree.
+    int max_degree = 0;
+    std::vector<uint8_t> neighbors;
 };
 
 // Builds dist and next_hop from an edge list. Throws std::runtime_error if the graph is

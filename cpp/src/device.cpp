@@ -26,7 +26,16 @@ Device make_device(int n_phys, const std::vector<std::pair<int, int>>& edges) {
         adj[static_cast<size_t>(e.first)].push_back(e.second);
         adj[static_cast<size_t>(e.second)].push_back(e.first);
     }
-    for (auto& a : adj) std::sort(a.begin(), a.end());
+    for (auto& a : adj) {
+        std::sort(a.begin(), a.end());
+        a.erase(std::unique(a.begin(), a.end()), a.end());
+        d.max_degree = std::max(d.max_degree, static_cast<int>(a.size()));
+    }
+    // Sorted neighbor table, padded with 0xFF (kEmpty): the lookahead router iterates it instead of scanning dist.
+    d.neighbors.assign(n * static_cast<size_t>(d.max_degree), 0xFF);
+    for (size_t u = 0; u < n; ++u)
+        for (size_t i = 0; i < adj[u].size(); ++i)
+            d.neighbors[u * static_cast<size_t>(d.max_degree) + i] = static_cast<uint8_t>(adj[u][i]);
 
     d.dist.assign(n * n, kUnreachable);
     for (size_t s = 0; s < n; ++s) {
