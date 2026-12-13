@@ -9,7 +9,8 @@ param(
     [string]$NM = "192.168.66.0/255.255.255.0",
     [string[]]$RemoteHosts = @("192.168.66.2", "192.168.66.222"),
     [string[]]$Campaigns = @("run_m4_single.ps1", "run_v3_k0.ps1", "run_v3_k2.ps1", "run_v3_k4.ps1"),
-    [switch]$SkipSweep
+    [switch]$SkipSweep,
+    [switch]$SkipLocalSweep   # the rank-0 sweep was already run by hand (.\scripts\sweep-node.ps1); remote sweeps only
 )
 
 $ErrorActionPreference = "Continue"
@@ -48,8 +49,11 @@ if (-not $SkipSweep) {
         }
     }
     # local sweep in its own process: sweep-node.ps1 changes the culture and the environment of its session
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sweep-node.ps1 *>&1 | Tee-Object -FilePath "results\m4\sweep_local.txt"
-    Write-Log "sweep: local done (exit=$LASTEXITCODE), waiting for remote hosts"
+    if (-not $SkipLocalSweep) {
+        powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sweep-node.ps1 *>&1 | Tee-Object -FilePath "results\m4\sweep_local.txt"
+        Write-Log "sweep: local done (exit=$LASTEXITCODE)"
+    }
+    Write-Log "sweep: waiting for remote hosts"
     foreach ($j in $jobs) {
         $res = Receive-Job -Job $j -Wait
         Write-Log "sweep: remote job $($j.Id) finished: $($res | Select-Object -Last 1)"
