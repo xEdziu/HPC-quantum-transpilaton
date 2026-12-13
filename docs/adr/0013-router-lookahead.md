@@ -77,3 +77,13 @@ nie zmienia się.
 - Hipoteza: lookahead poprawi bardziej QAOA niż QFT, bo luka na QFT wynika głównie z wykonywania bramek poza
   kolejnością, którego V3 nie zmienia.
 - Ryzyko: jeśli zysk jakości nie rekompensuje spadku `evals/s`, V3 pozostaje opcją i nie jest domyślny.
+
+## Aktualizacja 2026-12-13
+
+Smoke test V3 (5 generacji, ziarno 1, RTX 5080, populacja 16384, `results/m4/smoke/AMG-NORTH/sweep.csv`): na qft_n27
+router zachłanny daje 1751 SWAP-ów, `K = 2` 359, `K = 4` 358, `K = 8` 452, `K = 16` 503 (SABRE min 341; zachłanny GA po
+120 s na 3 węzłach 1594); qft_n12 `K = 4`: 64 (SABRE 51, zachłanny GA 150); qaoa_n8 `K = 4`: 8 (SABRE 6).
+Hipoteza z sekcji „Konsekwencje” („lookahead poprawi bardziej QAOA niż QFT”) wygląda więc na obaloną dla QFT: zysk jest
+tam wielokrotny. Prawdopodobny mechanizm: kolejne bramki QFT dzielą kubit kontrolny, więc przesuwanie drugiego końca
+zostawia go na miejscu. Głębsze okna (`K = 8, 16`) są gorsze: liniowe wagi na długim oknie rozmywają sygnał. Wynik jest
+wstępny (5 generacji); rozstrzygnie go kampania 120 s dla `K` w {0, 2, 4} ([badania-m4.md](../badania-m4.md), sekcja 3.5).

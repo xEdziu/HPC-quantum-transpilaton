@@ -21,6 +21,9 @@ zagrożenia: [protokol-eksperymentow.md](protokol-eksperymentow.md).
 - **Stała liczba generacji.** Przemiatania (B1–B3) kończą się po `--generations 30` (limit czasu `--max-time 120` na
   krok); `--generations` podajemy zawsze jawnie (domyślnie `qmap_ga` robi 1000). Każdy krok to osobny proces `qmap_ga`
   (jedna wyspa, bez `mpiexec`).
+- **Populacja fazy `size`: 65536, 30 generacji.** Podniesione po smoke teście: przy populacji 16384 kernel zachłanny
+  liczył się ok. 0,15 ms, więc o czasie oceny decydował narzut uruchomienia, a nie praca kernela (rozmiar problemu
+  byłby niewidoczny na wykresie). Przy 65536 osobnikach czas oceny zależy od `G` i `K`.
 - **Generacja 0 odrzucona.** Zawiera rozgrzewkę CUDA; średnie `gen_time_s`, `eval_time_s`, `ops_time_s` liczymy z
   generacji >= 1 (jak w `bench-node.ps1`). `evals_per_s` to wartość z ostatniej generacji (średnia skumulowana).
 - **Rozgrzewka.** Przed pierwszym pomiarem jeden krótki, nieraportowany przebieg (`qft_n12`, 5 generacji) ustala zegary
@@ -142,20 +145,58 @@ w przebiegach wielohostowych), więc skrypt wystarczy uruchomić na AMG-NORTH. K
 Alternatywa bez zdalnego rank 0: uruchomić `plan --configs rtx3060` i skrypt bezpośrednio na tym hoście (wymaga
 Pythona i `uv` na nim).
 
-### 3.5 Kampania jakości V3 (B6)
+### 3.4a Nocny łańcuch `scripts\night-m4.ps1`
 
-`K` wybieramy z przemiatania rozmiaru (B1): wartość, przy której koszt oceny jest akceptowalny, a router
-najczęściej poprawia wynik. Wybór: **TODO (po B1)**; poniżej `<K>` jako symbol zastępczy.
+Jedna noc obejmuje przemiatania (B1–B3) na trzech hostach, kampanie jednowęzłowe (B5) i kampanie jakości V3 (B6).
+Skrypty kampanii generuje `plan` w oknie z `uv`; sam łańcuch uruchamiamy z okna `hpc` (bez `uv`).
 
 ```powershell
-uv run python -m qmap.experiments plan --cluster data\cluster.json --configs rtx5080+rtx5070+rtx3060 --instances qft_n12 qft_n20 qaoa_n16 qaoa_n24 --target -1 --reps 10 --max-time 120 --lookahead <K> --out results/runs-v3 --script run_v3.ps1
-.\run_v3.ps1
-.\scripts\collect-results.ps1 -Cluster data\cluster.json -Path results\runs-v3
-uv run python -m qmap.experiments aggregate --runs results\runs-v3 --out results\v3
+# okno z uv, w katalogu repozytorium
+uv run python -m qmap.experiments plan --cluster data\cluster.json --targets-from results/pilot/targets.csv --configs rtx3060 rtx5070 --reps 10 --max-time 120 --out results/runs-v2 --script run_m4_single.ps1
+foreach ($k in 0, 2, 4) {
+  uv run python -m qmap.experiments plan --cluster data\cluster.json --configs rtx5080+rtx5070+rtx3060 --instances qft_n12 qft_n20 qaoa_n16 qaoa_n24 --target -1 --reps 10 --max-time 120 --lookahead $k --out results/runs-v3-k$k --script run_v3_k$k.ps1
+}
+
+# okno hpc na AMG-NORTH (rank 0)
+.\scripts\night-m4.ps1
 ```
 
-`--target -1` oznacza przebieg do limitu czasu (jakość najlepszego SWAP przy stałym czasie); porównanie z `K = 0`
-wymaga takiej samej kampanii z `--lookahead 0` lub danych V2 o tym samym limicie i konfiguracji.
+Kolejność: (1) `sweep-node.ps1` na wszystkich trzech hostach naraz (lokalnie plus dwa zdalne zadania `mpiexec`) i
+zebranie `results\m4\sweep`; (2) po kolei `run_m4_single.ps1`, `run_v3_k0.ps1`, `run_v3_k2.ps1`, `run_v3_k4.ps1`, każda
+z zebraniem zdalnych plików (`collect-results.ps1`). Błąd zebrania jednego hosta nie przerywa nocy. Wyjścia:
+
+| Co | Gdzie |
+|----|-------|
+| przemiatania (3 hosty) | `results\m4\sweep\<host>\`, konsola `results\m4\sweep_<ip>.txt` |
+| kampanie jednowęzłowe (`rtx3060`, `rtx5070`) | `results\runs-v2` |
+| kampanie jakości V3 | `results\runs-v3-k0`, `results\runs-v3-k2`, `results\runs-v3-k4` |
+| dziennik postępu | `results\m4\night.log` |
+
+Przełączniki: `-SkipSweep` (tylko kampanie), `-Campaigns` (inna lista skryptów), `-RemoteHosts`, `-NM`, `-Cluster`.
+
+### 3.5 Kampania jakości V3 (B6)
+
+Protokół: `K` w {0, 2, 4}, konfiguracja 3 węzłów (`rtx5080+rtx5070+rtx3060`), 4 instancje (`qft_n12`, `qft_n20`,
+`qaoa_n16`, `qaoa_n24`) × 10 ziaren, limit 120 s, `--target -1` (przebieg do końca limitu: mierzymy jakość najlepszego
+wyniku w stałym czasie, nie czas do celu). Polecenia `plan` i uruchomienie jak w 3.4a; po zebraniu:
+
+```powershell
+foreach ($k in 0, 2, 4) {
+  uv run python -m qmap.experiments aggregate --runs results\runs-v3-k$k --out results\v3-k$k
+}
+```
+
+#### Dlaczego `K = 0` w tym samym protokole 120 s
+
+Kampania V2 kończyła przebiegi po osiągnięciu progów (TTT), więc nie ma w niej „najlepszego wyniku po 120 s”, który
+dałoby się uczciwie zestawić z `K > 0`. Dlatego `K = 0` uruchamiamy w identycznym protokole (te same instancje, ziarna,
+konfiguracja i limit): jedyną różnicą między `K = 0, 2, 4` jest router. Dla `K = 0` kod liczy co do bitu tak samo jak V2.
+
+#### Dlaczego jednocześnie `K = 2` i `K = 4`
+
+Smoke test (zob. [dziennik-decyzji.md](dziennik-decyzji.md), 2026-12-13) nie rozstrzygnął między nimi: na qft_n27
+`K = 2` dał 359, a `K = 4` 358 SWAP-ów; głębsze okna (`K = 8`: 452, `K = 16`: 503) były gorsze, więc ich w kampanii
+nie ma. Wybór między 2 i 4 zależy od jakości i kosztu oceny w 120 s, czego smoke test (5 generacji) nie pokazuje.
 
 ### 3.6 Pamięć i sieć (B4)
 
