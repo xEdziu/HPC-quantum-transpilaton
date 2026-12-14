@@ -679,8 +679,8 @@ Odsetek sukcesów (suma po 12 komórkach × 10 przebiegów = 120): 5080 – 95; 
 - **Przepustowość.** 3 węzły: 1,62–1,68× mocy 5080 (tabela wyżej); narzut komunikacji pomijalny (6.7), więc sumowanie
   przepustowości wysp odpowiada rzeczywistej mocy.
 
-**Porównanie typów GPU (konfiguracje jednowęzłowe).** Mediana TTT [s] (sukcesy), z tą samą liczbą powtórzeń i
-progami:
+**Porównanie typów GPU (konfiguracje jednowęzłowe, populacje różne – tabela jest zmieszana z rozmiarem populacji;
+porównanie przy jednej populacji i wnioski: 6.6a).** Mediana TTT [s] (sukcesy), z tą samą liczbą powtórzeń i progami:
 
 | Instancja | ε | 5080 | 5070 Laptop | 3060 |
 |-----------|---|------|-------------|------|
@@ -700,13 +700,13 @@ progami:
 - Moc (przepustowość): 5080 : 5070L : 3060 = 1 : 0,43 : 0,26 (tabela mocy wyżej; `K = 0` przemiatanie: 1 : 0,45 : 0,27).
 - Mediana TTT względem 5080 (średnia geometryczna S): 5070L 0,52 (11 komórek), 3060 0,33 (10 komórek); odpowiadające
   E (względem mocy): 1,18 i 1,31, w 6 / 8 komórkach E > 1. Słabsze karty są więc wolniejsze, ale **mniej, niż wynika z
-  mocy**; w kilku komórkach laptop bije 5080 (`qaoa_n24` ε 0,10: 3,91 vs 4,73 s; `qft_n20` ε 0,10 i 0,05: 0,87 vs
+  mocy** (przy różnych populacjach; po wyrównaniu populacji różnica znika, 6.6a); w kilku komórkach laptop bije 5080 (`qaoa_n24` ε 0,10: 3,91 vs 4,73 s; `qft_n20` ε 0,10 i 0,05: 0,87 vs
   0,97 s i 8,9 vs 12,9 s).
 - **Zmienna zakłócająca – rozmiar populacji.** Populacje różnią się wg `data/cluster.json` (dobrane w iteracji I do
   karty): 5080 – 262 144, 3060 – 131 072, 5070L – 65 536. Różnica `gpu_alloc_bytes` między hostami (np. `qft_n12`:
   3060 4 065 035 B, 5070L 2 033 419 B, 5080 8 128 267 B) wynika wyłącznie z `P`, nie z modelu pamięci. Porównanie
-  „typ GPU” miesza więc kartę z populacją; nie rozdzielamy tych efektów (osobna kampania z jedną populacją nie była
-  wykonywana).
+  „typ GPU” miesza więc kartę z populacją. Rozdziela je kampania kontrolna z równą populacją `P = 65 536` (6.6a):
+  tam E ≈ 1,00, czyli anomalie powyżej wynikają z populacji, nie z typu karty.
 - Uwaga: 5070L, `qaoa_n16`, ε 0,05 i 0,02 mają tę samą medianę 96,1 s, bo przy 5/10 sukcesach mediana to największy z
   udanych czasów (jeden i ten sam przebieg dla obu progów).
 - Wykresy ECDF: `results/m4/plots-v2/ttt_ecdf_<instancja>_eps<ε>.png` (12 wykresów, wszystkie konfiguracje).
@@ -719,6 +719,89 @@ i wynik co do bitu taki sam (test `K = 0` ≡ zachłanny), więc routing jest id
 obciążenie tła, zwłaszcza laptopa) i ziarna jak w kampanii (ziarno = numer powtórzenia) to jedyne różnice, ale
 porównanie nie jest sparowane w obrębie jednej sesji. Wszystkie 240 przebiegów `valid`
 (`validate.json`).
+
+### 6.6a Kontrola: równa populacja (P = 65 536)
+
+**Cel.** Rozdzielić typ karty od rozmiaru populacji (6.6: 5080 – 262 144, 3060 – 131 072, 5070L – 65 536). Kampania
+kontrolna: wszystkie karty z `P = 65 536`, `K = 0`, jeden węzeł na konfigurację, te same cele z pilotażu co w `runs-v2`,
+10 powtórzeń × 4 instancje × 3 progi, limit 120 s.
+
+**Metodyka.**
+
+- Plany: kopia `data/cluster.json` z `pop = 65536` dla każdego hosta, a potem
+  ```powershell
+  uv run python -m qmap.experiments plan --cluster <kopia cluster.json z pop 65536> --targets-from results/pilot/targets.csv --configs rtx5080 --reps 10 --max-time 120 --out results/runs-eqpop --script run_eqpop_rtx5080.ps1
+  uv run python -m qmap.experiments plan --cluster <kopia cluster.json z pop 65536> --targets-from results/pilot/targets.csv --configs rtx3060 --reps 10 --max-time 120 --out results/runs-eqpop --script run_eqpop_rtx3060.ps1
+  ```
+- Uruchomienie 2026-12-14 (popołudnie), binarka z `main` `d1f8a10` (V3.1, `K = 0`), obie konfiguracje równolegle na
+  różnych maszynach (`run_eqpop_rtx5080.ps1` na AMG-NORTH, `run_eqpop_rtx3060.ps1` na PS04).
+- `results/runs-eqpop/rtx5070` to kopia przebiegów nocnych `runs-v2/rtx5070` (już `P = 65 536`, ta sama binarka); nie
+  powtarzano ich.
+- Wszystkie 120 przebiegów `valid`. Agregacja: `results/m4/agg-eqpop/aggregate.csv` (`speedup`, `efficiency` względem
+  `rtx5080` z tej samej kampanii, definicje jak w 6.6); wykresy: `results/m4/plots-eqpop/`.
+
+**Przepustowość [M ocen/s], `P = 65 536`** (średnia po 10 przebiegach):
+
+| Karta | qaoa_n16 | qaoa_n24 | qft_n12 | qft_n20 | średnia | stosunek do 5080 |
+|-------|----------|----------|---------|---------|---------|------------------|
+| 5080 | 69,2 | 67,9 | 63,2 | 47,9 | 62,0 | 1,00 |
+| 5070L | 33,0 | 31,7 | 29,0 | 23,0 | 29,2 | 0,471 |
+| 3060 | 16,0 | 17,1 | 17,1 | 14,5 | 16,2 | 0,261 |
+
+(5080 przy `P = 262 144` w 6.6: 53,2–73,4, średnia 66,5; patrz uwaga niżej.)
+
+**Mediana TTT [s] (sukcesy z 10), S i E względem 5080 przy `P = 65 536`.** „–” = mediana nieokreślona (< 5 sukcesów).
+
+| Instancja | ε | 5080 | 5070L | S / E | 3060 | S / E |
+|-----------|---|------|-------|-------|------|-------|
+| qaoa_n16 | 0,10 | 5,89 (8) | 11,9 (7) | 0,50 / 1,04 | 28,1 (5) | 0,21 / 0,91 |
+| qaoa_n16 | 0,05 | 46,1 (7) | 96,1 (5) | 0,48 / 1,00 | – (3) | – |
+| qaoa_n16 | 0,02 | 46,1 (6) | 96,1 (5) | 0,48 / 1,00 | – (2) | – |
+| qaoa_n24 | 0,10 | 1,99 (10) | 3,91 (9) | 0,51 / 1,09 | 6,76 (9) | 0,29 / 1,16 |
+| qaoa_n24 | 0,05 | 9,07 (6) | 18,5 (6) | 0,49 / 1,05 | 41,3 (6) | 0,22 / 0,87 |
+| qaoa_n24 | 0,02 | 14,1 (6) | 28,6 (6) | 0,49 / 1,06 | 66,6 (5) | 0,21 / 0,84 |
+| qft_n12 | 0,10 | 0,083 (10) | 0,223 (10) | 0,37 / 0,81 | 0,273 (10) | 0,30 / 1,12 |
+| qft_n12 | 0,05 | 0,372 (10) | 0,780 (10) | 0,48 / 1,04 | 1,26 (10) | 0,30 / 1,10 |
+| qft_n12 | 0,02 | 1,95 (10) | 4,04 (9) | 0,48 / 1,05 | 6,55 (9) | 0,30 / 1,10 |
+| qft_n20 | 0,10 | 0,397 (10) | 0,867 (10) | 0,46 / 0,95 | 1,33 (10) | 0,30 / 0,98 |
+| qft_n20 | 0,05 | 4,21 (9) | 8,93 (9) | 0,47 / 0,98 | 13,4 (9) | 0,31 / 1,03 |
+| qft_n20 | 0,02 | – (1) | – (1) | – | – (1) | – |
+
+Podsumowanie (średnia geometryczna po komórkach z określonym S):
+
+| Karta | komórek | S | E | zakres E | komórek z E > 1 | komórek z S < 1 | sukcesy (z 120) |
+|-------|---------|---|---|----------|-----------------|-----------------|-----------------|
+| 5070L | 11 | 0,472 | 1,003 | 0,81–1,09 | 8 | 11 | 87 |
+| 3060 | 9 | 0,268 | 1,006 | 0,84–1,16 | 5 | 9 | 79 |
+| (5080) | – | 1 | 1 | – | – | – | 93 |
+
+Stosunek przepustowości (0,471 i 0,261) niemal pokrywa się z geometryczną średnią S (0,472 i 0,268).
+
+- **Wniosek.** Przy równej populacji TTT skaluje się z przepustowością karty prawie dokładnie: E ≈ 1,00 (5070L 1,003,
+  3060 1,006), S ≈ stosunek mocy (0,47 / 0,27). Poprzednie anomalie – laptop bijący 5080 w niektórych komórkach oraz S 0,52 /
+  0,33 przy stosunku mocy 0,43 / 0,26 (E 1,18 / 1,31, 6.6) – wynikały z **różnych populacji** (262 144 / 131 072 / 65 536),
+  a nie z typu karty. Rozmiar populacji jest zmienną zakłócającą, typ GPU już nie.
+- **Większa populacja nie jest lepsza na jednostkę czasu.** Dla tych celów `P = 262 144` na 5080 nie daje krótszego TTT niż
+  `P = 65 536`: 5080 z `P = 65 536` (ta kampania) vs 5080 z `P = 262 144` (`agg-v2`) – mediana TTT mniejsza w 6 z 11
+  komórek z określoną medianą, średnia geometryczna stosunku 0,91 (czyli o ok. 9 % krótsza). Dla QFT jest wyraźnie krótsza
+  (`qft_n20` ε 0,05: 4,21 vs 12,9 s; ε 0,10: 0,40 vs 0,97 s; `qft_n12` 0,08 / 0,37 / 1,95 vs 0,13 / 0,65 / 2,76 s;
+  `qaoa_n24` ε 0,10: 1,99 vs 4,73 s), a dla `qaoa_n16` i `qaoa_n24` (ε 0,05 i 0,02) dłuższa lub zbliżona
+  (`qaoa_n16` ε 0,05: 46,1 vs 6,23 s przy 7 vs 8 sukcesach, `qaoa_n24` ε 0,02: 14,1 vs 7,58 s). Przepustowość 5080 przy
+  `P = 65 536` jest tylko ok. 7 % niższa (qft_n12 63,2 vs 68,6; qft_n20 47,9 vs 53,2 M/s; mniejsza populacja = mniejsze
+  obłożenie GPU), więc krótszy TTT to efekt mniejszej populacji (więcej generacji na sekundę), a nie szybszej karty.
+  Uwaga: przebiegi `agg-v2` dla 5080 wykonano binarką V2 (6.6), a kontrolne binarką V3.1, więc to porównanie ma także
+  zmienność sesji i binarki (dla `K = 0` wynik algorytmu identyczny).
+- **Komórki zaszumione.** `qft_n20`, ε = 0,02: 1/10 sukcesów na każdej karcie, mediana nieokreślona. `qaoa_n16`
+  ε 0,05 i 0,02: tylko 2–3 sukcesy na 3060 (nieokreślone), a na 5080 i 5070L mediany mają 5–7 sukcesów i są bardzo
+  niestabilne (46,1 s na 5080 przy 7/10 vs 6,23 s w `agg-v2`; to samo 96,1 s dla 5070L w obu progach, bo jest to największy z
+  udanych czasów przy 5 sukcesach). Wartości E w tych komórkach (1,00) nie niosą informacji. Wnioski opieramy na średniej
+  geometrycznej po wszystkich komórkach i na przepustowości, nie na pojedynczych medianach.
+- **Zastrzeżenie o sesjach.** Przebiegi 5070L pochodzą z nocnej sesji 2026-12-13/14, a 5080 i 3060 z popołudnia
+  2026-12-14 (równolegle na dwóch maszynach); nie są sparowane w jednej sesji. Laptop ma ograniczenie mocy (6.10), co mogło
+  wpłynąć na jego przepustowość i TTT.
+- Wykresy ECDF: `results/m4/plots-eqpop/ttt_ecdf_<instancja>_eps<ε>.png` (12 wykresów; 3 karty). Do sprawozdania:
+  `ttt_ecdf_qaoa_n24_eps0.10.png` (10/10, 10/10 i 9/10 sukcesów, wyraźnie rozdzielone krzywe) lub
+  `ttt_ecdf_qft_n20_eps0.05.png` (9/10 sukcesów na każdej karcie).
 
 ### 6.7 B4: pamięć i sieć
 
@@ -809,7 +892,7 @@ udział względem `K = 0`) – koszt lookahead:
 | wpływ rozmiaru problemu na czas | 6.2 | `size_eval_time.png`, `size_gen_time.png`; nachylenia log-log; `sweep_agg.csv` |
 | wpływ głębokości lookahead (koszt, jakość) | 6.2, 6.8 | `lookahead_cost.png`; kampania V3 |
 | liczba jednostek obliczeniowych (węzły, wątki OpenMP) | 6.4, 6.6 | `threads_speedup.csv`; 1 -> 2 -> 3 węzły |
-| typ jednostek (RTX 5080 / 5070 Laptop / 3060; CPU) | 6.1–6.6 | 3 hosty; przepustowość, TTT osobno |
+| typ jednostek (RTX 5080 / 5070 Laptop / 3060; CPU) | 6.1–6.6, 6.6a | 3 hosty; przepustowość, TTT osobno; kontrola przy równej populacji `P = 65 536` (`results/m4/agg-eqpop/aggregate.csv`, `plots-eqpop`) |
 | czas | 6.2–6.4, 6.6, 6.8 | czas oceny, generacji, przepustowość, TTT, liczba ocen w 120 s |
 | pamięć (RAM, VRAM) | 6.3, 6.5, 6.7 | `pop_memory.png`, `resources.csv`; weryfikacja wzoru 4.5 |
 | sieć | 6.7 | `resources.csv` (migracja B/s), 31 B na wiadomość |
@@ -834,8 +917,8 @@ ten sam `best`) potwierdza determinizm; czasy zmieniają się o 1–4 % mediany 
   różnią się między sesjami o ok. 10 % (8 wątków na 5080: S 6,52 vs 7,54).
 - **Laptop**: SW power cap w połowie próbek aktywnych, zegar 1087–2767 MHz; łącze PCIe x8; `nvidia-smi` w próbce
   bezczynnej raportuje gen1/gen3 (stan oszczędzania). Wyniki laptopa są niższe i bardziej zmienne.
-- **Brak sparowania sesji** w B5 (6.6): 160 przebiegów V2 z wcześniejszych sesji, 80 nowych tej nocy.
-- **Różne populacje na kartach** – porównanie typów GPU zmieszane z rozmiarem populacji (6.6).
+- **Brak sparowania sesji** w B5 (6.6): 160 przebiegów V2 z wcześniejszych sesji, 80 nowych tej nocy. Kampania kontrolna 6.6a: 5080 i 3060 z popołudnia 2026-12-14, 5070L z nocy (nie w jednej sesji).
+- **Różne populacje na kartach** – w 6.6 porównanie typów GPU było zmieszane z rozmiarem populacji; **rozwiązane** kampanią kontrolną z `P = 65 536` (6.6a: E ≈ 1,00). Wnioski o typie karty opieramy na 6.6a, nie na tabeli typów GPU z 6.6.
 - **Jeden przebieg `evals_per_s` jako średnia skumulowana**: porównywalna ze sobą, ale nie z chwilową przepustowością.
 - **Statystyka TTT**: 10 powtórzeń; mediany przy 5/10 sukcesach i niżej niestabilne; nie podajemy przedziałów ufności ani testów
   dla TTT.
