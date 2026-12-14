@@ -62,8 +62,8 @@ każdym kroku; kolumny `host,phase,instance,cx,lookahead,pop,threads,rep,seed,st
 mean_eval_time_s,mean_ops_time_s,max_eval_time_s,evals_per_s,peak_rss_bytes,gpu_alloc_bytes,status`), `logs\` (log i
 `summary.json` każdego kroku). Zebrane wyniki analizujemy do `results\plots-m4\`.
 
-Szacunek czasu na jeden węzeł z parametrami domyślnymi: ok. 1–2 h (234 kroków po 2–3 s narzutu startu plus czas
-generacji; najdłuższe są kroki z `K = 16`, największą populacją i 1 wątkiem). Dlatego `-timeout 14400` w `mpiexec`.
+Szacunek czasu na jeden węzeł z parametrami domyślnymi: pierwotnie 1–2 h; zmierzone 1,5–3,5 min na węzeł (sekcja 6.10),
+bo kroki mają po 30 generacji i większość trwa dziesiątki ms. Dlatego `-timeout 14400` w `mpiexec`.
 
 ## 3. Procedura
 
@@ -431,4 +431,413 @@ foreach ($k in 0,4) { ncu --set full -k regex:fitness -c 3 -o results\prof-v3\nc
 
 ## 6. Wyniki
 
-TODO.
+Materiał źródłowy do sprawozdania (nie finalna proza). Wszystkie liczby pochodzą z zapisanych wyników w `results/`
+(katalog w `.gitignore`); polecenia i parametry – sekcja 3. Dane zebrała noc 2026-12-13/14 (`results/m4/night.log`,
+łańcuch `scripts/night-m4.ps1`, kod = `main`, commit `d1f8a10`, wersja V3.1). Wszystkie przebiegi walidowane
+(`validate.json`, CheckMap + test strukturalny + wektor stanu), wszystkie `valid`.
+
+| Dane | Gdzie | Zakres |
+|------|-------|--------|
+| przemiatania B1–B3 (3 hosty) | `results/m4/sweep/{AMG-NORTH,PS04,HYPERX_ZUBER}/` (`sweep.csv`, `node.json`, `nvsmi.csv`); agregat `results/plots-m4/sweep_agg.csv` | 3 × 234 kroków, wszystkie `ok` (0 pominiętych przez regułę TDR) |
+| wykresy B1–B3 | `results/plots-m4/` (`size_eval_time.png`, `size_gen_time.png`, `lookahead_cost.png`, `pop_throughput.png`, `pop_memory.png`, `threads_speedup.png`/`.csv`, `nvsmi_<host>.png`) | |
+| poprzednie przemiatanie RTX 5080 (V3.1, popołudnie 2026-12-13) | `results/m4/v3.1/sweep-AMG-NORTH` | 234 kroki; V3.0: `results/m4/v3.0` |
+| TTT: 1 węzeł -> system (B5) | `results/runs-v2/<konfiguracja>/`; agregaty `results/m4/agg-v2/{aggregate,quality,resources}.csv`; ECDF `results/m4/plots-v2/ttt_ecdf_<instancja>_eps<ε>.png` | 6 konfiguracji × 4 instancje × 10 powt. = 240 przebiegów, 120 s |
+| jakość V3 (B6) | `results/runs-v3-k{0,2,4}/`; agregaty `results/m4/agg-v3-k{0,2,4}/` | 3 × 40 przebiegów, 3 węzły, 120 s, `--target -1` |
+
+### 6.1 Środowisko (z `node.json`)
+
+| Host | CPU (rdzenie / wątki) | RAM | GPU (VRAM) | PCIe | Sterownik | Populacja w TTT (`data/cluster.json`) |
+|------|-----------------------|-----|------------|------|-----------|--------------------------------------|
+| AMG-NORTH (rank 0) | Ryzen 9 9950X3D (16 / 32) | 31,1 GB | RTX 5080 (16 GB; limit mocy 360 W) | gen5 x16 | 621.24 | 262 144 |
+| PS04 | i5-10400 (6 / 12) | 31,9 GB | RTX 3060 (12 GB; 170 W) | max gen3 x16 | 617.14 | 131 072 |
+| HYPERX_ZUBER (laptop) | i7-14650HX (16 / 24; rdzenie P+E) | 15,6 GB | RTX 5070 Laptop (8 GB) | gen5, łącze x8 (max x16) | 621.47 | 65 536 |
+
+Wspólne: Windows 11 Pro build 26300, CUDA 12.9 (nvcc 12.9.86), sieć 1 Gbps (AMG-NORTH przez wirtualną kartę Hyper-V).
+Zasilanie/zegary w trakcie przemiatania (`nvsmi.csv`, próbki z użyciem GPU >= 50 %): RTX 5080 zegar SM 2647–2662 MHz,
+średnio 100 W (maks. 121 W), 55 °C; RTX 3060 do 1972 MHz, 83 W, 55 °C; RTX 5070 Laptop 1087–2767 MHz, 57 W, maks.
+72,5 °C, powód ograniczenia `0x4` (SW power cap) w 34 z 67 próbek aktywnych – zegar laptopa nie jest stały
+(zagrożenie trafności, zob. 6.10). Kod `0x400` występuje na wszystkich wierszach (także w bezczynności), więc nie
+niesie informacji o dławieniu i nie jest interpretowany.
+
+### 6.2 B1: rozmiar problemu i głębokość lookahead (faza `size`, `P = 65536`, 30 generacji, 3 powt.)
+
+Średni czas oceny populacji na generację (kopie + kernel), `qft_n27` (702 `cx`), V3.1:
+
+| `K` | RTX 5080 [ms] | RTX 5070 Laptop [ms] | RTX 3060 [ms] | 5080 [µs/osobnik] | koszt względem `K = 0` (5080 / 5070L / 3060) | `1 + K` |
+|-----|---------------|----------------------|---------------|-------------------|-----------------------------------------------|---------|
+| 0 | 1,22 | 2,14 | 3,54 | 0,019 | 1 | 1 |
+| 2 | 3,87 | 6,96 | 11,84 | 0,059 | 3,2 / 3,3 / 3,3 | 3 |
+| 4 | 6,07 | 10,98 | 18,56 | 0,093 | 5,0 / 5,1 / 5,2 | 5 |
+| 8 | 10,63 | 19,46 | 32,58 | 0,162 | 8,7 / 9,1 / 9,2 | 9 |
+| 16 | 20,59 | 39,18 | 63,10 | 0,314 | 16,9 / 18,3 / 17,8 | 17 |
+
+- **Rozmiar problemu (czas rośnie z `G`).** Nachylenie prostej log-log (czas oceny względem liczby `cx`, 6 instancji
+  na rodzinę; źródło: `sweep_agg.csv`, dopasowanie metodą najmniejszych kwadratów):
+
+| `K` | QAOA 5080 / 5070L / 3060 | QFT 5080 / 5070L / 3060 |
+|-----|--------------------------|-------------------------|
+| 0 | 0,32 / 0,27 / 0,35 | 0,56 / 0,60 / 0,73 |
+| 2 | 0,69 / 0,73 / 0,81 | 0,84 / 0,87 / 0,95 |
+| 4 | 0,83 / 0,85 / 0,92 | 0,92 / 0,94 / 0,98 |
+| 8 | 1,00 / 1,00 / 1,03 | 0,98 / 1,00 / 1,02 |
+| 16 | 1,18 / 1,19 / 1,23 | 1,06 / 1,09 / 1,09 |
+
+  Zgodnie z modelem (4.1, 4.6): dla `K = 8` nachylenie ok. 1,0 (praca liniowa w `G`). Dla małych `K` jest mniejsze, bo
+  stały narzut (uruchomienie kernela, kopie host–device) stanowi większą część czasu – wyraźnie dla `K = 0` (kernel
+  zachłanny 0,3–1,3 ms), tak jak w V3.0 (5.8). Dla QAOA przy `K = 16` nachylenie 1,18–1,23 przekracza 1:
+  prawdopodobne wyjaśnienie (hipoteza, niesprawdzona osobno) – liczba SWAP-ów na bramkę rośnie z `n` (instancje QAOA
+  mają `n = 8…26` na tym samym grafie 27-kubitowym, więc większe obwody wymagają dłuższych ścieżek), a `G` w modelu
+  `O(G·D·…)` nie uwzględnia zmiennego `D_eff`. Nachylenia są podobne na wszystkich trzech kartach.
+- **Koszt lookahead.** Dla `qft_n27` stosunek czasu oceny do `K = 0` jest bliski `1 + K` (3,2 / 5,0 / 8,7 / 16,9 na
+  5080 wobec 3 / 5 / 9 / 17), czyli zgodny z członem `(1 + k)` w `O(G·D·Δ·(1+k))` (4.1); wyraźnie mniejszy dla
+  `qaoa_n26` (2,6 / 3,6 / 5,9 / 9,8 na 5080, do 14,9 na 3060 dla `K = 16`), bo przy małym `G·D` stały narzut `K = 0`
+  przykrywa część kosztu. Wykres: `lookahead_cost.png`.
+- **Względne tempo kart jest stałe względem `K`**: czas oceny RTX 5080 : 5070 Laptop : 3060 = 1 : 1,8 : 3,0 dla `K >= 2`
+  (`qft_n27`: 1,80–1,90 i 3,06; `K = 0`: 1,76 i 2,90; `qaoa_n26`, `K = 0`: 1,52 i 1,99). Różnica to kernel + kopie,
+  a nie sam kernel (3060: PCIe gen3, laptop: łącze x8).
+- **Czas całej generacji** (`qft_n27`, `mean_gen_time_s`, ms): `K = 0` 1,77 / 3,37 / 5,87; `K = 4` 6,65 / 12,27 / 20,95;
+  `K = 16` 21,2 / 40,4 / 65,6 (5080 / 5070L / 3060). Dla `K = 0` operatory CPU (`ops_time_s`) to większość generacji;
+  dla `K >= 4` dominuje ocena (wykres `size_gen_time.png`).
+- **Rozrzut** po 3 powtórzeniach: odchylenie standardowe czasu oceny to mediana 0,3–0,9 % średniej (maks. 4–7 %),
+  więc różnice między `K` i hostami wielokrotnie przekraczają szum.
+- **V3.0 -> V3.1 (potwierdzenie)**: `qft_n27`, `K = 4`: 0,33 -> 0,093 µs na osobnika na RTX 5080 (3,5×); wynik `best`
+  identyczny w obu przemiataniach w 234/234 krokach (zob. też 6.9 – odtwarzalność).
+
+### 6.3 B2: populacja (faza `pop`, `qft_n12`, 30 generacji, 3 powt.)
+
+Przepustowość `evals_per_s` [M ocen/s] (ostatnia generacja = średnia skumulowana; instancja `qft_n12`):
+
+| `P` | 5080 `K=0` | 5070L `K=0` | 3060 `K=0` | 5080 `K=4` | 5070L `K=4` | 3060 `K=4` |
+|-----|-----------|-------------|-----------|-----------|-------------|-----------|
+| 4096 | 11,5 | 9,6 | 10,4 | 4,9 | 4,7 | 5,0 |
+| 16 384 | 32,8 | 21,9 | 15,5 | 16,3 | 13,1 | 8,6 |
+| 65 536 | 56,4 | 28,7 | 17,7 | 34,4 | 18,4 | 10,0 |
+| 262 144 | **67,8** | 29,6 | **18,2** | 41,2 | **20,7** | **11,7** |
+| 1 048 576 | 66,6 | **30,4** | 16,0 | **44,1** | 19,9 | 10,8 |
+| 4 194 304 | 57,0 | 22,5 | 12,4 | 39,3 | 15,7 | 9,4 |
+
+- **Maksimum przepustowości** (`K = 0` / `K = 4`): 5080 67,8 / 44,1; 5070 Laptop 30,4 / 20,7; 3060 18,2 / 11,7 M ocen/s,
+  czyli 1 : 0,45 : 0,27 (`K = 0`) i 1 : 0,47 : 0,27 (`K = 4`). Zgadza się z przepustowością kampanii TTT (6.6: 68,6 / 29,0
+  / 17,4 M/s dla `qft_n12`, `K = 0`).
+- **Nasycenie.** Poniżej `P` ok. 16 384 czas oceny prawie nie zależy od `P` (5080, `K = 0`: 0,188 ms przy `P = 4096`,
+  0,215 ms przy 16 384 – dominuje narzut uruchomienia i transferu); od `P = 262 144` czas oceny rośnie liniowo z `P`
+  (4,19 M / 262 144 = 16×; zmierzone 14,4× na 5080, 18,0× na 3060 dla `K = 0`) – model `⌈P / W⌉` (4.2). Szczyt
+  przepustowości leży przy 0,26–1 M, a przy 4 M przepustowość maleje o 11–32 % względem szczytu, bo operatory CPU kosztują więcej na
+  osobnika (5080: 8,4 ns/osobnik przy `P = 262 144`, 12,1 ns przy 4 M; wzrost zbioru roboczego poza pamięć podręczną
+  to hipoteza); `K = 4` ma szczyt na 5080 dopiero przy 1 M.
+- **Wąskie gardło zależy od `K`** (`P = 262 144`): udział oceny w generacji dla `K = 0` to 35 % (5080), 25 % (5070L),
+  26 % (3060) – reszta to operatory CPU; dla `K = 4`: 58 % / 56 % / 54 %. Przy `K = 0` przepustowość wyznacza więc
+  CPU hosta (stąd 1 : 0,45 : 0,27 odpowiada raczej stosunkowi jednowątkowej prędkości i liczby rdzeni niż mocy GPU; czas
+  `ops_time_s` na osobnika przy 1 wątku: 143 ns (9950X3D), 172 ns (i7-14650HX), 294 ns (i5-10400)).
+- **Reguła TDR nie zadziałała nigdy**: maksymalny czas jednej oceny w całym przemiataniu to 0,178 s (3060, `K = 4`,
+  `P = 4 194 304`) < 1,0 s.
+- Wykresy: `pop_throughput.png`, `pop_memory.png`.
+
+### 6.4 B3: wątki OpenMP (faza `threads`, `qft_n12`, `P = 262 144`, `K = 0`, 3 powt.)
+
+Czas operatorów CPU `ops_time_s` [ms], przyspieszenie S i efektywność E = S / (liczba wątków); wiersz „wszystkie” =
+`--threads 0` = wszystkie rdzenie logiczne (32 / 12 / 24). Źródło: `threads_speedup.csv`.
+
+| Wątki | 5080 (noc): ms, S / E | 5080 (popołudnie, V3.1): S / E | 3060 (i5-10400): ms, S / E | 5070L (i7-14650HX): ms, S / E |
+|-------|-----------------------|--------------------------------|----------------------------|-------------------------------|
+| 1 | 37,49; 1,00 / 1,00 | 1,00 / 1,00 | 76,99; 1,00 / 1,00 | 45,20; 1,00 / 1,00 |
+| 2 | 18,85; 1,99 / 0,99 | 1,99 / 0,99 | 38,95; 1,98 / 0,99 | 25,77; 1,75 / 0,88 |
+| 4 | 9,72; 3,86 / 0,96 | 3,89 / 0,97 | 20,28; 3,80 / 0,95 | 15,32; 2,95 / 0,74 |
+| 8 | 5,75; 6,52 / 0,82 | 7,54 / 0,94 | 13,71; 5,61 / 0,70 | 9,91; 4,56 / 0,57 |
+| 16 | 3,46; 10,82 / 0,68 | 11,12 / 0,69 | 13,66; 5,64 / 0,35 (16 > 12 wątków) | 7,53; 6,00 / 0,38 |
+| wszystkie | 2,15 (32); 17,45 / 0,55 | 17,33 / 0,54 | 9,77 (12); 7,88 / 0,66 | 5,98 (24); 7,55 / 0,31 |
+
+- **Powtarzalność między sesjami (AMG-NORTH).** Węzeł powtórzył lokalne przemiatanie w nocy (nadpisało ono
+  `results/m4/sweep/AMG-NORTH`; popołudniowe V3.1 jest w `results/m4/v3.1/sweep-AMG-NORTH`). Wątki 1, 2, 4, 16 i
+  „wszystkie” zgadzają się w 1–3 %; tylko 8 wątków różni się (S 6,52 vs 7,54, E 0,82 vs 0,94). Wartości 19,3 / 0,60
+  (32 wątki) z sekcji 5.8 pochodzą z V3.0, nie z popołudniowego V3.1 (17,3 / 0,54). Raportujemy obie sesje; rozrzut
+  rzędu 10 % na jednym punkcie to zmienność sesji (zegary, obciążenie tła), nie efekt kodu (kod operatorów bez zmian).
+- **RTX 3060 / i5-10400 (6 rdzeni, 12 wątków).** E >= 0,95 do 4 wątków, 0,70 przy 8 (powyżej liczby rdzeni
+  fizycznych zaczyna się SMT), 0,66 przy 12; 16 wątków to **nadsubskrypcja** (więcej niż 12 wątków logicznych):
+  S spada z 7,88 do 5,64 – zmierzony koszt nadsubskrypcji OpenMP.
+- **Laptop (i7-14650HX, rdzenie P i E, turbo).** Najgorsza efektywność już przy 2–4 wątkach (0,88 / 0,74): pojedynczy
+  wątek korzysta z najwyższego zegara turbo (czas 1 wątku 45,2 ms wobec 37,5 ms na 9950X3D), a dodatkowe wątki trafiają
+  na wolniejsze rdzenie E i obniżają zegar; domyślny `schedule` OpenMP nie wyrównuje tempa rdzeni (hipotezy, bez
+  pomiaru częstotliwości rdzeni). S dla wszystkich 24 wątków to tylko 7,55.
+- Zgodnie z 4.3/4.6 przyspieszenie jest poniżej liniowego (sekwencyjny elityzm, statystyki, imigranci; pamięć;
+  SMT). Wykres: `threads_speedup.png`.
+
+### 6.5 Weryfikacja modelu złożoności i pamięci (podsumowanie)
+
+| Przewidywanie (sekcja) | Wynik | Zgodność |
+|------------------------|-------|----------|
+| czas oceny liniowy w `G` (4.1, 4.6) | nachylenie log-log 0,98–1,00 (`K = 8`), 0,83–1,06 (`K` 4…16); mniejsze dla `K = 0` (narzut) | tak, z zastrzeżeniem narzutu stałego |
+| koszt lookahead `∝ (1 + k)` (4.1) | `qft_n27`: 3,2 / 5,0 / 8,7 / 16,9 wobec 3 / 5 / 9 / 17 | tak (do 8 %) |
+| czas oceny liniowy w `P` powyżej nasycenia (4.2) | 14,4–18,0× przy 16× większym `P` | tak |
+| nasycenie przy małym `P` (4.2) | czas prawie stały poniżej `P` ok. 16 384 | tak |
+| pamięć GPU `P·n + 4P + 2n² + n·Δ + 2G` (4.5) | różnica 0 B we wszystkich 540 krokach `size` (3 hosty, `G` = 24…702) i 36 krokach `pop` na host (`P` 4096…4 194 304, `G = 132`) oraz w przebiegach TTT (poniżej) | dokładnie |
+| pamięć hosta `2n + 8 = 62 B` na osobnika + stała (4.5) | regresja liniowa: 61,99 / 61,96 / 62,01 B na osobnika; wyraz wolny 122,1 / 126,9 / 134,8 MB (5080 / 3060 / 5070L) | tak; stała zależy od hosta (kontekst CUDA, OpenMP, sterownik) |
+| przyspieszenie wątków poniżej liniowego (4.3) | E 0,55 / 0,66 / 0,31 dla wszystkich wątków | tak |
+
+Sprawdzenie wzoru na GPU dla populacji z `data/cluster.json` (`n = 27`, `n·Δ = 81`, `2n² = 1458`; `G` = liczba `cx`):
+
+| Karta, `P` | `P·(n+4)` | + `2n² + n·Δ` | + `2G` | przewidywanie | zmierzone `gpu_alloc_bytes` |
+|------------|-----------|---------------|-------|---------------|-----------------------------|
+| 5080, 262 144 | 8 126 464 | 1539 | `qft_n12` 264 | 8 128 267 | 8 128 267 (TTT V3, `qft_n12`) |
+| 5080, 262 144 | 8 126 464 | 1539 | `qaoa_n16` 96 | 8 128 099 | 8 128 099 (min. w kampanii V3) |
+| 5080, 262 144 | 8 126 464 | 1539 | `qft_n20` 760 | 8 128 763 | 8 128 763 (maks. w kampanii V3) |
+| 3060, 131 072 | 4 063 232 | 1539 | `qft_n12` 264 | 4 065 035 | 4 065 035 (`rtx3060`) |
+| 3060, 131 072 | 4 063 232 | 1539 | `qaoa_n16` 96 | 4 064 867 | 4 064 867 |
+| 5070L, 65 536 | 2 031 616 | 1539 | `qft_n12` 264 | 2 033 419 | 2 033 419 (`rtx5070`) |
+| 5070L, 65 536 | 2 031 616 | 1539 | `qaoa_n16` 96 | 2 033 251 | 2 033 251 |
+
+### 6.6 B5: skalowanie 1 węzeł -> system i porównanie kart (TTT, 120 s, 10 powtórzeń, 4 instancje × 3 progi)
+
+**Definicje (z `python/qmap/experiments.py`, `aggregate_runs`).** TTT liczony od wyjścia z bariery, minimum po rangach;
+mediana jest cenzurowana (dolna mediana z `n = 10`: ⌈0,5·10⌉ = 5. najmniejsza wartość, przebieg bez sukcesu = +∞, więc
+**przy 5/10 sukcesach mediana jest największym czasem z udanych przebiegów**, a przy < 5 sukcesach jest nieokreślona
+„–”). `speedup` = mediana TTT konfiguracji bazowej `rtx5080` / mediana TTT konfiguracji. `efficiency` = `speedup /
+(throughput / throughput_bazowej)`, gdzie `throughput` = suma po rangach ze średnich `evals_per_s` z plików `run_r*.csv`
+(średnia po przebiegach danej instancji) – to efektywność względem **zmierzonej mocy obliczeniowej** (Alba), a nie
+względem liczby węzłów. Dla konfiguracji 3-węzłowej `throughput / throughput_bazowej` = 1,62–1,68 (zob. niżej), więc
+`efficiency` = `speedup / 1,65`; względem liczby węzłów (`speedup / 3`) średnia geometryczna wynosi 0,89 (poniżej).
+
+**Konfiguracje i moc.** Throughput [M ocen/s] (średnia po 10 przebiegach; `K = 0`):
+
+| Konfiguracja | qaoa_n16 | qaoa_n24 | qft_n12 | qft_n20 | stosunek do 5080 |
+|--------------|----------|----------|---------|---------|------------------|
+| 5080 | 73,4 | 70,9 | 68,6 | 53,2 | 1,00 |
+| 3060 (pop 131 072) | 17,6 | 17,9 | 17,4 | 14,4 | 0,24–0,27 |
+| 5070L (pop 65 536) | 33,0 | 31,7 | 29,0 | 23,0 | 0,42–0,45 |
+| 5080 + 3060 | 94,2 | 88,0 | 85,7 | 68,4 | 1,24–1,28 |
+| 5080 + 5070L | 100,8 | 100,5 | 94,1 | 77,3 | 1,37–1,45 |
+| 5080 + 5070L + 3060 | 122,1 | 119,0 | 113,5 | 86,1 | 1,62–1,68 |
+
+Trzy karty dają tylko ok. 1,65× mocy samej 5080 (RTX 5070L ok. 0,43, RTX 3060 ok. 0,26 mocy 5080), więc idealne
+przyspieszenie ważone mocą wynosi ok. 1,65.
+
+**Mediana TTT [s] (liczba sukcesów z 10)**; cel = liczba SWAP-ów `T_ε = ⌈(1+ε)·B⌉`:
+
+| Instancja | ε | cel | 1 węzeł: 5080 | 2 węzły: +3060 | 2 węzły: +5070L | 3 węzły |
+|-----------|---|-----|---------------|----------------|-----------------|---------|
+| qaoa_n16 | 0,10 | 30 | 4,79 (9) | 1,73 (10) | 1,01 (10) | 1,20 (9) |
+| qaoa_n16 | 0,05 | 29 | 6,23 (8) | 2,53 (10) | 1,50 (10) | 1,66 (9) |
+| qaoa_n16 | 0,02 | 28 | 35,3 (5) | 5,30 (8) | 3,29 (9) | 1,98 (8) |
+| qaoa_n24 | 0,10 | 57 | 4,73 (10) | 3,97 (10) | 2,90 (8) | 1,98 (10) |
+| qaoa_n24 | 0,05 | 54 | 7,58 (8) | 7,19 (9) | 74,7 (6) | 3,53 (8) |
+| qaoa_n24 | 0,02 | 53 | 7,58 (6) | 12,0 (8) | 81,4 (5) | 6,52 (7) |
+| qft_n12 | 0,10 | 165 | 0,134 (10) | 0,114 (10) | 0,105 (10) | 0,072 (10) |
+| qft_n12 | 0,05 | 158 | 0,653 (10) | 0,840 (10) | 0,627 (10) | 0,354 (10) |
+| qft_n12 | 0,02 | 153 | 2,76 (9) | 2,52 (9) | 5,64 (9) | 1,52 (10) |
+| qft_n20 | 0,10 | 720 | 0,968 (10) | 0,635 (10) | 0,400 (10) | 0,254 (10) |
+| qft_n20 | 0,05 | 687 | 12,9 (9) | 8,80 (8) | 3,01 (10) | 10,0 (7) |
+| qft_n20 | 0,02 | 668 | – (1) | – (0) | – (4) | – (2) |
+
+**Przyspieszenie S / efektywność E względem 1 węzła (5080)**:
+
+| Instancja | ε | +3060: S / E | +5070L: S / E | 3 węzły: S / E |
+|-----------|---|--------------|---------------|----------------|
+| qaoa_n16 | 0,10 | 2,77 / 2,16 | 4,74 / 3,45 | 4,00 / 2,40 |
+| qaoa_n16 | 0,05 | 2,47 / 1,92 | 4,15 / 3,02 | 3,74 / 2,25 |
+| qaoa_n16 | 0,02 | 6,66 / 5,19 | 10,73 / 7,81 | 17,80 / 10,69 |
+| qaoa_n24 | 0,10 | 1,19 / 0,96 | 1,63 / 1,15 | 2,39 / 1,42 |
+| qaoa_n24 | 0,05 | 1,05 / 0,85 | 0,10 / 0,07 | 2,14 / 1,28 |
+| qaoa_n24 | 0,02 | 0,63 / 0,51 | 0,09 / 0,07 | 1,16 / 0,69 |
+| qft_n12 | 0,10 | 1,18 / 0,94 | 1,27 / 0,93 | 1,86 / 1,13 |
+| qft_n12 | 0,05 | 0,78 / 0,62 | 1,04 / 0,76 | 1,84 / 1,11 |
+| qft_n12 | 0,02 | 1,10 / 0,88 | 0,49 / 0,36 | 1,82 / 1,10 |
+| qft_n20 | 0,10 | 1,52 / 1,19 | 2,42 / 1,67 | 3,82 / 2,36 |
+| qft_n20 | 0,05 | 1,46 / 1,14 | 4,29 / 2,95 | 1,29 / 0,80 |
+| qft_n20 | 0,02 | – / – | – / – | – / – |
+
+Podsumowanie (średnia geometryczna po komórkach z określoną medianą; 11 z 12 komórek – `qft_n20`, ε = 0,02 odpada
+we wszystkich konfiguracjach):
+
+| Konfiguracja | S (ε 0,10 / 0,05 / 0,02) | S ogółem | E ogółem | komórek z E > 1 | komórek z S < 1 |
+|--------------|--------------------------|----------|----------|-----------------|-----------------|
+| 5080 + 3060 | 1,56 / 1,31 / 1,66 (4 / 4 / 3 komórki) | 1,49 | 1,18 | 5 z 11 | 2 |
+| 5080 + 5070L | 2,21 / 1,17 / 0,79 (4 / 4 / 3 komórki) | 1,32 | 0,95 | 6 z 11 | 3 |
+| 3 węzły | 2,87 / 2,09 / 3,35 (4 / 4 / 3 komórki) | **2,67** | **1,61** | 9 z 11 | **0** |
+
+Odsetek sukcesów (suma po 12 komórkach × 10 przebiegów = 120): 5080 – 95; 5080+3060 – 102; 5080+5070L – 101;
+3 węzły – 100.
+
+- **Wniosek.** Cały system (3 węzły) skraca medianę TTT 2,7× względem samej RTX 5080 (S = 2,67, względem mocy E = 1,61,
+  względem liczby węzłów 0,89) i jako jedyna konfiguracja nie jest nigdzie wolniejsza od bazowej (S >= 1,16 we
+  wszystkich 11 komórkach). Dwuwęzłowe konfiguracje mają komórki wolniejsze od bazy (S < 1: 2 dla +3060, 3 dla +5070L).
+  Najsłabsza komórka 3 węzłów: `qaoa_n24`, ε = 0,02 (S = 1,16, E = 0,69).
+- **Dlaczego E > 1 (superliniowe).** TTT to metryka przeszukiwania stochastycznego, nie czas stałej pracy: wyspy z
+  różnymi populacjami i ziarnami (model wyspowy z migracją `adaptiveB`/`all`) zwiększają różnorodność i szansę, że
+  jedna z wysp szybko trafi w próg, a migracja rozprowadza wynik; to samo `speedup/throughput` mierzy więc zarazem
+  moc i „jakość poszukiwań”. Nie wynika z błędu pomiaru – S rośnie również tam, gdzie moc wzrasta o 1,25–1,4×.
+  Dodatkowo słabsze wyspy mają mniejsze populacje (65 536 / 131 072 wobec 262 144), a w TTT mniejsza populacja
+  daje więcej generacji na sekundę (hipoteza: szybsza zbieżność przy niskich progach), zob. porównanie kart niżej.
+  E > 1 nie należy czytać jako „idealne skalowanie”; to metryka względem zmierzonej mocy, a zwiększenie liczby wysp
+  zmienia sam algorytm.
+- **Komórki zaszumione (mało sukcesów, 10 powtórzeń).** `qft_n20`, ε = 0,02: 0–4 sukcesy, mediana nieokreślona (cel 668
+  to 2% od `B = 654`, osiągany rzadko; 5080: 1/10). Przy 5/10 sukcesach mediana to największy z udanych czasów, dlatego np.
+  `qaoa_n24` +5070L: 81,4 s (5/10) przy Q1 8,2 s (rozkład dwumodalny: przebieg albo trafia szybko, albo utyka – zob.
+  dziennik, 2026-11-22), `qaoa_n24` ε = 0,05, +5070L: 74,7 s (6/10) – stąd S = 0,09–0,10 przy braku powtórzenia dla
+  3 węzłów (6,52 s i 3,53 s). Niewielka zmiana jednego przebiegu przesuwa takie mediany o rząd wielkości; wniosków nie
+  opieramy na pojedynczych komórkach. Komórki z czasami < 1 s (`qft_n12`, ε = 0,10: 0,07–0,13 s) to kilka generacji, więc
+  rozdzielczość pomiaru (czas generacji, start) jest porównywalna z wartością.
+- **Przepustowość.** 3 węzły: 1,62–1,68× mocy 5080 (tabela wyżej); narzut komunikacji pomijalny (6.7), więc sumowanie
+  przepustowości wysp odpowiada rzeczywistej mocy.
+
+**Porównanie typów GPU (konfiguracje jednowęzłowe).** Mediana TTT [s] (sukcesy), z tą samą liczbą powtórzeń i
+progami:
+
+| Instancja | ε | 5080 | 5070 Laptop | 3060 |
+|-----------|---|------|-------------|------|
+| qaoa_n16 | 0,10 | 4,79 (9) | 11,9 (7) | 9,27 (8) |
+| qaoa_n16 | 0,05 | 6,23 (8) | 96,1 (5) | 33,7 (6) |
+| qaoa_n16 | 0,02 | 35,3 (5) | 96,1 (5) | – (3) |
+| qaoa_n24 | 0,10 | 4,73 (10) | 3,91 (9) | 12,8 (9) |
+| qaoa_n24 | 0,05 | 7,58 (8) | 18,5 (6) | 26,0 (7) |
+| qaoa_n24 | 0,02 | 7,58 (6) | 28,6 (6) | 27,1 (6) |
+| qft_n12 | 0,10 | 0,134 (10) | 0,223 (10) | 0,414 (10) |
+| qft_n12 | 0,05 | 0,653 (10) | 0,780 (10) | 1,34 (10) |
+| qft_n12 | 0,02 | 2,76 (9) | 4,04 (9) | 30,7 (8) |
+| qft_n20 | 0,10 | 0,968 (10) | 0,867 (10) | 1,46 (10) |
+| qft_n20 | 0,05 | 12,9 (9) | 8,93 (9) | 20,8 (9) |
+| qft_n20 | 0,02 | – (1) | – (1) | – (2) |
+
+- Moc (przepustowość): 5080 : 5070L : 3060 = 1 : 0,43 : 0,26 (tabela mocy wyżej; `K = 0` przemiatanie: 1 : 0,45 : 0,27).
+- Mediana TTT względem 5080 (średnia geometryczna S): 5070L 0,52 (11 komórek), 3060 0,33 (10 komórek); odpowiadające
+  E (względem mocy): 1,18 i 1,31, w 6 / 8 komórkach E > 1. Słabsze karty są więc wolniejsze, ale **mniej, niż wynika z
+  mocy**; w kilku komórkach laptop bije 5080 (`qaoa_n24` ε 0,10: 3,91 vs 4,73 s; `qft_n20` ε 0,10 i 0,05: 0,87 vs
+  0,97 s i 8,9 vs 12,9 s).
+- **Zmienna zakłócająca – rozmiar populacji.** Populacje różnią się wg `data/cluster.json` (dobrane w iteracji I do
+  karty): 5080 – 262 144, 3060 – 131 072, 5070L – 65 536. Różnica `gpu_alloc_bytes` między hostami (np. `qft_n12`:
+  3060 4 065 035 B, 5070L 2 033 419 B, 5080 8 128 267 B) wynika wyłącznie z `P`, nie z modelu pamięci. Porównanie
+  „typ GPU” miesza więc kartę z populacją; nie rozdzielamy tych efektów (osobna kampania z jedną populacją nie była
+  wykonywana).
+- Uwaga: 5070L, `qaoa_n16`, ε 0,05 i 0,02 mają tę samą medianę 96,1 s, bo przy 5/10 sukcesach mediana to największy z
+  udanych czasów (jeden i ten sam przebieg dla obu progów).
+- Wykresy ECDF: `results/m4/plots-v2/ttt_ecdf_<instancja>_eps<ε>.png` (12 wykresów, wszystkie konfiguracje).
+
+**Zastrzeżenie o wersji pliku wykonywalnego.** Przebiegi `rtx5080`, `rtx5080+rtx3060`, `rtx5080+rtx5070`,
+`rtx5080+rtx5070+rtx3060` w `results/runs-v2` wykonano wcześniej binarką V2 (`summary.json` nie ma kluczy
+`peak_rss_bytes`, `lookahead` itd.; 160 przebiegów), a `rtx3060` i `rtx5070` tej nocy binarką V3.1 z `K = 0` (80
+przebiegów; w `summary.json` `lookahead = 0`, wątki 12 / 24, populacje 131 072 / 65 536). Dla `K = 0` router jest zachłanny
+i wynik co do bitu taki sam (test `K = 0` ≡ zachłanny), więc routing jest identyczny; sesje (zegary, temperatura,
+obciążenie tła, zwłaszcza laptopa) i ziarna jak w kampanii (ziarno = numer powtórzenia) to jedyne różnice, ale
+porównanie nie jest sparowane w obrębie jednej sesji. Wszystkie 240 przebiegów `valid`
+(`validate.json`).
+
+### 6.7 B4: pamięć i sieć
+
+| Wielkość | Wartość | Źródło |
+|----------|---------|--------|
+| VRAM (`gpu_alloc_bytes`), rank 0 (5080, `P = 262 144`) | 8,13 MB (8 128 099–8 128 763 B zależnie od instancji) – zgodne z modelem 4.5 co do bajta | `results/m4/agg-v3-k*/resources.csv` |
+| VRAM, 3060 / 5070L (TTT) | 4,06 MB / 2,03 MB | `results/m4/agg-v2/resources.csv` |
+| VRAM przy `P = 4 194 304` | 130,0 MB (130 025 227 B) – ułamek procenta pamięci każdej z kart | `sweep.csv` |
+| RSS hosta (`peak_rss_bytes`) | rank 0 (V3): 138,3–139,4 MB; 3060: 135,0 MB; 5070L: 138,9 MB | `summary.json`, `resources.csv` |
+| RSS przy `P = 4 194 304` | 382 MB (5080) / 387 MB (3060) / 395 MB (5070L) | `sweep.csv` |
+| migracja, wysyłanie na rank 0 | 11,8–14,0 B/s (średnie po 10 przebiegach, `K = 4`); po wszystkich 12 komórkach (`K` 0/2/4 × instancje): 11,3–16,4 B/s; pojedyncze przebiegi 8,8–23,8 B/s | `resources.csv`, `summary.json` |
+| migracja, odbiór na rank 0 | 10,7–13,5 B/s (`K = 4`); 10,7–15,2 B/s po wszystkich komórkach | j.w. |
+| liczba migracji | rank 0 wysłał w przykładowym przebiegu 1488 B = 48 wiadomości po 31 B (`n + 4`) w 120 s | `results/runs-v3-k4/.../qaoa_n16/target-1/rep1/summary.json` |
+| konfiguracje jednowęzłowe | 0 B/s (brak migracji) | `resources.csv` |
+
+- **Sieć.** Rank 0 wysyła ok. 12–16 B/s, więc cały system (3 wyspy, topologia `all`, symetrycznie) rzędu 40–50 B/s, a
+  łącze to 1 Gbps (125 MB/s): ułamek rzędu 10⁻⁷ pojemności. Komunikacja migracji jest pomijalna i przepustowość systemu
+  skaluje się dodatnio sumą mocy wysp (6.6). Uwaga: pomiar dotyczy wyłącznie rank 0 (jedyny `summary.json` z tymi
+  polami); zakładamy, że pozostałe wyspy wysyłają porównywalnie, bo mają ten sam protokół (liczniki rang 1 i 2 są w
+  logach `run_r1.csv`, `run_r2.csv`: np. 68 i 48 wysłanych migrantów w przykładowym przebiegu).
+- **Pamięć.** Zarówno VRAM (wzór dokładny), jak i RSS (62 B na osobnika + stała 122–135 MB) mają zapas wielu rzędów
+  wielkości względem pojemności kart i RAM; pamięć nie ogranicza pracy dla badanych `P` (do 4 M) i `G` (do 702 `cx`).
+  Pamięć współdzielona na blok (`qft_n27`: 16 984 B) – jak w 4.5, ogranicza `G` do ok. 16 780.
+- Przykładowa wartość `gpu_mem_used_bytes` z `summary.json` (rank 0, V3, `qaoa_n16`): 1,36 GB – to zajętość całego
+  procesu na karcie (kontekst CUDA, sterownik), nie model alokacji kernela.
+
+### 6.8 B6: jakość V3 (3 węzły, 4 instancje × 10 ziaren × 120 s, `--target -1`, wszystkie 120 przebiegów `valid`)
+
+Liczba SWAP-ów najlepszego rozwiązania po 120 s: min / mediana / maks. po 10 ziarnach; SABRE: min / mediana (z
+`results/baseline/sabre.csv`, 10 ziaren Qiskit na instancję):
+
+| Instancja | SABRE min / med. | `K = 0` | `K = 2` | `K = 4` |
+|-----------|------------------|---------|---------|---------|
+| qaoa_n16 | 19 / 20 | 25 / 27 / 32 | 22 / 23,5 / 26 | 20 / 22 / 27 |
+| qaoa_n24 | 35 / 41 | 44 / 51,5 / 57 | 41 / 44 / 49 | 39 / 44,5 / 50 |
+| qft_n12 | 51 / 53 | 150 / 150 / 154 | 55 / 55 / 55 | 54 / 54 / 54 |
+| qft_n20 | 170 / 177 | 664 / 671,5 / 693 | 172 / 173 / 174 | 171 / 171,5 / 174 |
+
+Stosunek GA / SABRE-min najlepszego wyniku (`results/m4/agg-v3-k*/quality.csv`) oraz mediany / mediany SABRE:
+
+| Instancja | `K = 0`: min / mediana | `K = 2`: min / mediana | `K = 4`: min / mediana |
+|-----------|------------------------|------------------------|------------------------|
+| qaoa_n16 | 1,32 / 1,35 | 1,16 / 1,18 | 1,05 / 1,10 |
+| qaoa_n24 | 1,26 / 1,26 | 1,17 / 1,07 | 1,11 / 1,09 |
+| qft_n12 | 2,94 / 2,83 | 1,08 / 1,04 | 1,06 / 1,02 |
+| qft_n20 | 3,91 / 3,79 | 1,01 / 0,98 | 1,01 / 0,97 |
+
+Liczba ocen w 120 s (`evals` w `summary.json` = suma po 3 rangach; średnia po 10 przebiegach, miliardy; w nawiasie
+udział względem `K = 0`) – koszt lookahead:
+
+| Instancja | `K = 0` | `K = 2` | `K = 4` |
+|-----------|---------|---------|---------|
+| qaoa_n16 | 13,57 (113 M/s) | 11,42 (0,84) | 10,27 (0,76; 86 M/s) |
+| qaoa_n24 | 13,30 | 10,32 (0,78) | 8,44 (0,64; 70 M/s) |
+| qft_n12 | 13,23 | 10,71 (0,81) | 9,04 (0,68; 75 M/s) |
+| qft_n20 | 10,85 (90 M/s) | 6,40 (0,59) | 4,74 (0,44; 40 M/s) |
+
+- **Lookahead zamyka lukę do SABRE.** Najlepszy wynik GA względem SABRE-min: `qft_n20` 3,91× (`K = 0`) -> 1,01× (171 vs
+  170 SWAP-ów), `qft_n12` 2,94× -> 1,06×, `qaoa_n16` 1,32× -> 1,05×, `qaoa_n24` 1,26× -> 1,11×. Luka QFT zamknięta niemal
+  w całości (150 -> 54, 664 -> 171). Różnice `K = 0` vs `K = 2` i `K = 4` istotne (Mann–Whitney, dwustronny, po 10
+  ziaren: p = 4·10⁻⁵…4·10⁻³ dla wszystkich 4 instancji).
+- **Czy GA bije SABRE?** Nie w minimum (żaden z 120 przebiegów nie dał mniej SWAP-ów niż SABRE-min; najbliżej `qft_n20`
+  171 vs 170 i `qaoa_n16` 20 vs 19). Względem mediany SABRE: `qft_n20` 10/10 przebiegów (`K = 2` i `K = 4`) <= mediany SABRE (177),
+  mediana `K = 4` 171,5 < 177; `qaoa_n16` `K = 4`: 3/10 <= 20, `qaoa_n24` `K = 4`: 3/10 <= 41 (`K = 2`: 1/10). Dla `qft_n12`
+  mediana GA (54) jest **gorsza** od mediany SABRE (53) i od SABRE-min (51) o 1–3 SWAP-y. Sformułowanie „mediana `K = 4`
+  lepsza od SABRE dla QFT” jest więc prawdziwe tylko dla `qft_n20`, nie dla `qft_n12`.
+- **`K = 2` vs `K = 4`.** `K = 4` ma niższą medianę w 3 z 4 instancji; wyjątek `qaoa_n24` (44 vs 44,5;
+  różnica nieistotna, p = 0,84); istotnie lepszy dla QFT (`qft_n12` 54 vs 55, `qft_n20` 171,5 vs 173; p = 2·10⁻⁵ i 0,011),
+  dla QAOA różnica niewyraźna (`qaoa_n16` p = 0,12). Koszt: `K = 4` wykonuje 0,64× ocen `K = 0` (`K = 2`: 0,76×), a mimo to
+  nie jest gorszy – jakość wygrywa z liczbą ocen. Głębsze `K = 8, 16` były w przemiataniu 5.8 gorsze (`qft_n27`: 438 i 476 wobec
+  352 przy `K = 4`; `qaoa_n26`: 66, 64 wobec 68 – dla QAOA głębsze okno jest nieznacznie lepsze po 30 generacjach, zob. 5.8; nie
+  testowane w kampanii 120 s). **Rekomendacja: `K = 4`** (domyślnie dla V3), `K = 2` prawie tak dobry i tańszy.
+- **Plateau QFT.** Dla `qft_n12` wszystkie 10 przebiegów daje dokładnie ten sam wynik (`K = 2`: 55 × 10, `K = 4`: 54 × 10), a dla
+  `qft_n20` rozrzut to 2–3 SWAP-y; GA zbiega do optimum funkcji celu routera przy danym `K`, a pozostała luka do SABRE
+  (3–4 SWAP-y na `qft_n12`) to jakość samego routera (heurystyka okna), nie przeszukiwanie permutacji (hipoteza).
+- **Rozrzut przebiegów** (odchylenie std. SWAP): `K = 0`: 2,1 / 4,1 / 1,3 / 8,4; `K = 2`: 1,5 / 2,4 / 0 / 0,7; `K = 4`: 2,3 / 3,5 /
+  0 / 0,95 (qaoa_n16, qaoa_n24, qft_n12, qft_n20).
+- **Zastrzeżenia.** SABRE-min z 10 ziaren, GA min z 10 – minima porównujemy z ostrożnością (więcej ziaren po obu stronach mogłoby
+  przesunąć minimum o 1 SWAP); `K = 0` w tym protokole (V3 `K = 0` ≡ V2 co do bitu) dał `qaoa_n24` 44–57 (mediana 51,5), a stary agregat V2
+  (`results/m4/agg-v2/quality.csv`, najlepszy z całej kampanii V2) 50 – wyniki spójne. Jedno odchylenie: `qaoa_n24`, `K = 0` ma
+  rozrzut liczby ocen 9 % (pozostałe komórki 0,3–1,7 %): jeden przebieg (`rep10`) wykonał 9,9 mld ocen wobec ok. 13,7 mld w pozostałych
+  (przyczyna niewyjaśniona, prawdopodobnie obciążenie tła lub zegary jednego hosta w tym przebiegu).
+
+### 6.9 Pokrycie wymagań M4
+
+| Wymaganie M4 | Gdzie | Dane |
+|--------------|-------|------|
+| wpływ rozmiaru problemu na czas | 6.2 | `size_eval_time.png`, `size_gen_time.png`; nachylenia log-log; `sweep_agg.csv` |
+| wpływ głębokości lookahead (koszt, jakość) | 6.2, 6.8 | `lookahead_cost.png`; kampania V3 |
+| liczba jednostek obliczeniowych (węzły, wątki OpenMP) | 6.4, 6.6 | `threads_speedup.csv`; 1 -> 2 -> 3 węzły |
+| typ jednostek (RTX 5080 / 5070 Laptop / 3060; CPU) | 6.1–6.6 | 3 hosty; przepustowość, TTT osobno |
+| czas | 6.2–6.4, 6.6, 6.8 | czas oceny, generacji, przepustowość, TTT, liczba ocen w 120 s |
+| pamięć (RAM, VRAM) | 6.3, 6.5, 6.7 | `pop_memory.png`, `resources.csv`; weryfikacja wzoru 4.5 |
+| sieć | 6.7 | `resources.csv` (migracja B/s), 31 B na wiadomość |
+| skalowanie 1 węzeł -> cały system: przyspieszenie i efektywność | 6.6 | `results/m4/agg-v2/aggregate.csv` (`speedup`, `efficiency`) + definicja |
+| złożoność czasowa i pamięciowa w RAM/PRAM + weryfikacja | sekcja 4, 6.5 | tabela zgodności |
+| metodyka i zagrożenia trafności | sekcje 2, 6.10 | |
+| odtwarzalność | sekcja 3 (polecenia), `scripts/night-m4.ps1`, commit `d1f8a10` | ziarna: numer powtórzenia (przemiatania, TTT) i 1–10 (V3); cele z `results/pilot/targets.csv` |
+
+Odtwarzalność: wszystkie przemiatania i kampanie są wygenerowane poleceniami z 3.2–3.5 (`plan`, `sweep-node.ps1`,
+`night-m4.ps1`); identyczność wyników V3.0 i V3.1 w 234/234 krokach (`best`) i V3.1 noc vs popołudnie (też 234/234 krokach
+ten sam `best`) potwierdza determinizm; czasy zmieniają się o 1–4 % mediany (zakres kroków 0,77–1,28; przepustowość
+`pop`, mediana 0,97–0,99).
+
+### 6.10 Zagrożenia trafności i niespójności w danych
+
+- **Przemiatania hostów uruchomione jednocześnie** (lokalnie plus dwa zdalne zadania `mpiexec`); sprzęt jest niezależny,
+  ale procesy tła (zob. `top_cpu_start.txt` każdego hosta) nie są kontrolowane. Węzły nie komunikują się podczas przemiatania.
+- **Czas przemiatania**: faktyczny czas 87 s (AMG-NORTH), ok. 3 min (PS04) i 2 min (laptop; `nvsmi.csv` 68 / 191 / 114 s),
+  a nie 1–2 h z szacunku w sekcji 2; kroki mają po 30 generacji i `P = 65536`, więc większość trwa dziesiątki ms. Wniosek:
+  przemiatanie można powtarzać tanio (np. więcej powtórzeń dla mniejszej wariancji niż 3).
+- **Powtórzenia fazy `size`/`pop`/`threads`: tylko 3**; CV czasu oceny mediana < 1 %, ale pojedyncze punkty wątków
+  różnią się między sesjami o ok. 10 % (8 wątków na 5080: S 6,52 vs 7,54).
+- **Laptop**: SW power cap w połowie próbek aktywnych, zegar 1087–2767 MHz; łącze PCIe x8; `nvidia-smi` w próbce
+  bezczynnej raportuje gen1/gen3 (stan oszczędzania). Wyniki laptopa są niższe i bardziej zmienne.
+- **Brak sparowania sesji** w B5 (6.6): 160 przebiegów V2 z wcześniejszych sesji, 80 nowych tej nocy.
+- **Różne populacje na kartach** – porównanie typów GPU zmieszane z rozmiarem populacji (6.6).
+- **Jeden przebieg `evals_per_s` jako średnia skumulowana**: porównywalna ze sobą, ale nie z chwilową przepustowością.
+- **Statystyka TTT**: 10 powtórzeń; mediany przy 5/10 sukcesach i niżej niestabilne; nie podajemy przedziałów ufności ani testów
+  dla TTT.
+- **Rozbieżność z sekcją 5.8**: sekcja 5.8 podaje dla V3.0 przyspieszenie wątków 19,3 / 0,60 przy 32 wątkach; popołudniowe
+  V3.1 – 17,3 / 0,54, nocne – 17,45 / 0,55. Różnica to zmienność sesji (5.9).
